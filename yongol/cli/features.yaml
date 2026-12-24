@@ -1,0 +1,21 @@
+features:
+  - id: app
+    name: 문서 모으기와 열람
+    desc: 원본을 변환한 Markdown과 에이전트가 쓴 Markdown을 모으고, 검색하고 읽게 해 준다.
+    ops:
+      - op: Serve
+        path: "mdman serve"
+        desc: Git 저장소와 구글 드라이브를 주기적으로 확인해 Markdown을 모으고, 검색·읽기·보고 요청에 답한다.
+        public: true
+      - op: Search
+        path: "mdman search"
+        desc: 모아 둔 Markdown에서 정규식에 맞는 줄을 찾아 경로와 줄 번호와 함께 보여 준다.
+        public: true
+      - op: Read
+        path: "mdman read"
+        desc: 모아 둔 Markdown 하나를 보여 준다.
+        public: true
+      - op: Report
+        path: "mdman report"
+        desc: 어디까지 모았고 무엇이 남았는지 보고한다.
+        public: true
