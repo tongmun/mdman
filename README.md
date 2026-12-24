@@ -29,14 +29,17 @@ MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버�
 
 매니페스트(`k8s/`)는 표준 자원만 쓴다. 비밀 값은 매니페스트에 없고 아래 Secret에만 둔다. 명령은 저장소 루트에서 실행한다. 빌드 확인 환경은 용골 1.1.0과 Go 1.27이다.
 
-1. 이미지를 만들어 클러스터가 받을 수 있는 저장소에 올린다. 다른 저장소를 쓰면 `k8s/kustomization.yaml`의 `images`를 고친다.
+1. 커밋한 상태에서 이미지를 만들고, 커밋을 이름표로 붙여 클러스터가 받을 수 있는 저장소에 올린다. 이미 쓴 이름표(`0.1.0` 등)는 덮어쓰지 않는다.
 
 ```sh
 yongl gen yongol artifacts
 (cd artifacts/backend && go test ./... && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o mdman ./cmd/mdman)
-docker build -t localhost:30500/mdman:0.1.0 .
-docker push localhost:30500/mdman:0.1.0
+tag=$(git rev-parse --short=12 HEAD)
+docker build -t "localhost:30500/mdman:$tag" .
+docker push "localhost:30500/mdman:$tag"
 ```
+
+`docker push`의 마지막 줄에 나온 `digest: sha256:…`를 `k8s/kustomization.yaml`의 `images`에 적는다. `newTag` 줄을 `digest: sha256:<64자>`로 바꾼다. 다른 저장소를 쓰면 `newName`도 바꾼다. **바꾸지 않으면 새로 만든 이미지가 뜨지 않는다.** 이름표가 같으면 `apply`가 파드를 바꾸지 않고, 파드가 다시 떠도 노드에 남은 옛 `0.1.0`을 쓴다. 까닭은 [통문 README의 "이미지 만들기와 고정"](https://github.com/tongmun/tongmun#이미지-만들기와-고정)에 있다.
 
 2. `kubectl apply -f k8s/namespace.yaml`을 실행하고, [통문 저장소의 공용 PostgreSQL 안내](https://github.com/tongmun/tongmun/blob/main/k8s/postgres/README.md)를 `NAME=mdman`으로 따라 데이터베이스, 계정, Secret `mdman-db`를 만든다.
 3. 나머지 Secret을 만든다.
@@ -52,9 +55,54 @@ docker push localhost:30500/mdman:0.1.0
 5. 올린다.
 
 ```sh
+kubectl diff -k k8s
 kubectl apply -k k8s
 kubectl -n mdman rollout status deployment/mdman
+kubectl -n mdman get pods -l app.kubernetes.io/name=mdman -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[0].image}{"\n"}{end}'
 ```
+
+`diff`와 마지막 줄에 1에서 적은 다이제스트가 보여야 한다.
+
+### 첫 시안에서 올리기
+
+자체 HTTPS 문(NodePort 30844)이 있던 첫 시안이 떠 있는 클러스터에만 필요하다. 통문과 PushMan도 새 판으로 올리면 그 둘을 먼저 올린다.
+
+1. 되돌릴 때 쓸 지금 이미지의 다이제스트를 적어 둔다.
+
+```sh
+kubectl -n mdman get pods -l app.kubernetes.io/name=mdman -o jsonpath='{.items[*].status.containerStatuses[0].imageID}{"\n"}'
+```
+
+2. `mdman-git`을 다시 만든다. 키가 `url`·`username`·`password`에서 `url`·`ssh-privatekey`·`known_hosts`로 바뀌었다. 옛것을 그대로 두면 푸시하지 않고 디스크에만 보관한다. 나머지 Secret은 그대로 쓴다.
+3. 위 순서대로 올린다. 디스크를 한 파드만 붙잡으므로 옛 파드가 내려간 뒤 새 파드가 뜬다. 옛 색인에서 새 저장소에 없는 문서의 기록은 지워지고, 드라이브의 원본은 다시 변환한다.
+4. **옛 Service를 지운다.** 새 매니페스트에는 Service가 없지만 `kubectl apply -k`는 매니페스트에서 빠진 것을 지우지 않는다. 남겨 두면 노드의 30844를 계속 차지한다. 새 파드에는 그 포트가 없어 접속은 되지 않는다. 먼저 옛것이 맞는지 본다. 이름 `mdman`, 종류 `NodePort`, 포트 `8443:30844`여야 한다.
+
+```sh
+kubectl -n mdman get service mdman
+```
+
+맞으면 지운다. 새 판이 잘 도는 것을 확인한 뒤에 한다. 문서와 디스크에는 영향이 없다.
+
+```sh
+kubectl -n mdman delete service mdman
+```
+
+5. 되돌릴 일이 없어지면 첫 시안만 쓰던 Secret `mdman-tls`와 `mdman-read`도 지운다. 지운 값은 되찾을 수 없다.
+
+```sh
+kubectl -n mdman delete secret mdman-tls mdman-read
+```
+
+**첫 시안으로 되돌리기.** `rollout undo`로 파드를 되돌리고, Service를 지웠으면 첫 시안 커밋의 파일로 다시 만든다. 새 판을 여러 번 올렸으면 `kubectl -n mdman rollout history deployment/mdman`에서 첫 시안의 번호를 찾아 `--to-revision`으로 준다. `mdman-tls`와 `mdman-read`가 남아 있어야 뜬다. 표의 꼴은 같고, 색인은 첫 시안이 자기 디스크 폴더에 맞춰 다시 만든다. `mdman-git`을 새 키로 바꿨으면 첫 시안은 Git 원격을 읽지 못한다.
+
+```sh
+kubectl -n mdman rollout undo deployment/mdman
+git show eb6b286:k8s/service.yaml | kubectl -n mdman apply -f -
+```
+
+### 다음 판으로 올리기와 되돌리기
+
+이미지를 새로 만들어 `digest`를 바꾸고 다시 올린다. 되돌리려면 `digest`를 앞 값으로 되돌려 올린다. 급하면 `kubectl -n mdman rollout undo deployment/mdman`으로 클러스터만 먼저 되돌린다. 파일까지 되돌리지 않으면 다음 `apply` 때 새 판이 다시 뜬다.
 
 ### 설정
 
