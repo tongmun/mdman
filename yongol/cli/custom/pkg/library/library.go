@@ -49,7 +49,7 @@ type Library struct {
 	mu      sync.Mutex
 	offline bool                // origin에 닿지 못했다. Run이 다시 닿을 때까지 Put이 기다리지 않게 한다
 	stale   bool                // 색인이 Git과 다를 수 있다
-	litter  bool                // 물린 문서의 객체가 저장소에 남아 있을 수 있다
+	litter  bool                // 물리거나 커밋하지 못한 문서의 객체가 저장소에 남아 있을 수 있다
 	claims  map[*claim]struct{} // 결과를 기다리는 Put
 }
 
@@ -537,6 +537,9 @@ func (l *Library) keep(ctx context.Context, st storage.Storer, d document, m met
 		now = d.IndexedAt.UTC()
 		m.Time = moment(now)
 		text := []byte(compose(m, content))
+		// 커밋이 되지 못한 원문도 치운다.
+		litter := l.litter
+		l.litter = true
 		if blob, err = writeBlob(st, text); err != nil {
 			return d, false, err
 		}
@@ -548,6 +551,7 @@ func (l *Library) keep(ctx context.Context, st storage.Storer, d document, m met
 		if err := l.vault.setHead(next); err != nil {
 			return d, false, err
 		}
+		l.litter = litter
 	}
 	d.State, d.Revision, d.Bytes, d.IndexedAt = stateReady, blob.String(), size, now
 	if d.Source == sourceGit {

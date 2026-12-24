@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -67,6 +68,9 @@ func (v *vault) head() plumbing.Hash { return *v.tip.Load() }
 // 새로 만든 저장소는 origin에서 다시 받아 온다.
 func openVault(dir string, now time.Time) (*vault, error) {
 	v := &vault{dir: dir}
+	if err := tidy(dir); err != nil {
+		return nil, err
+	}
 	load := func() error {
 		if _, err := git.PlainOpen(dir); err != nil {
 			return err
@@ -100,14 +104,45 @@ func openVault(dir string, now time.Time) (*vault, error) {
 		return v, nil
 	}
 	if !errors.Is(err, git.ErrRepositoryNotExists) {
-		if err := os.Rename(dir, dir+".broken-"+strconv.FormatInt(now.UnixNano(), 10)); err != nil {
+		aside := dir + ".broken-" + strconv.FormatInt(now.UnixNano(), 10)
+		if err := os.Rename(dir, aside); err != nil {
 			return nil, err
 		}
+		log.Printf("Git 저장소가 깨져 %s로 옮기고 새로 만든다. origin에 없는 문서가 남아 있을 수 있어 지우지 않는다", filepath.Base(aside))
 	}
 	if _, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{InitOptions: git.InitOptions{DefaultBranch: branch}, Bare: true}); err != nil {
 		return nil, err
 	}
 	return v, load()
+}
+
+// tidy는 객체를 쓰거나 받아 오다 죽어 남은 임시 파일을 지운다. 문서의 원문이 들어 있을 수 있다. 아무도 저장소를 쓰지 않을 때 불러야 한다.
+func tidy(dir string) error {
+	packs := filepath.Join(dir, "objects", "pack")
+	left, err := filepath.Glob(filepath.Join(packs, "tmp_*"))
+	if err != nil {
+		return err
+	}
+	// 묶음보다 목차를 먼저 쓴다. 쓰다 만 목차가 남으면 같은 묶음을 다시 받아도 고쳐 쓰지 않아 저장소가 깨진 것이 된다.
+	lists, err := filepath.Glob(filepath.Join(packs, "pack-*.idx"))
+	if err != nil {
+		return err
+	}
+	for _, name := range lists {
+		if _, err := os.Lstat(strings.TrimSuffix(name, ".idx") + ".pack"); errors.Is(err, os.ErrNotExist) {
+			left = append(left, name)
+		}
+	}
+	return discard(left)
+}
+
+func discard(names []string) error {
+	for _, name := range names {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // point는 ref를 옮긴다. 옮기다 죽어도 빈 파일이 남지 않게 다른 이름으로 쓴 뒤 바꾼다.
@@ -149,13 +184,21 @@ func (v *vault) setOrigin(to plumbing.Hash) error {
 }
 
 // sweep은 어느 가지에서도 닿지 않는 객체를 지운다. 물린 문서의 원문을 저장소에 남기지 않으려는 것이다.
-// 받아 온 묶음(pack)은 origin에 있던 것이라 건드리지 않는다. 아직 가지에 달지 않은 객체가 없을 때 불러야 한다.
+// 쓰다 만 객체의 임시 파일도 지운다. 받아 온 묶음(pack)은 origin에 있던 것이라 건드리지 않는다.
+// 아직 가지에 달지 않은 객체가 없을 때 불러야 한다.
 func (v *vault) sweep() error {
 	repo, err := git.Open(v.open(), nil)
 	if err != nil {
 		return err
 	}
-	return repo.Prune(git.PruneOptions{Handler: repo.DeleteObject})
+	if err := repo.Prune(git.PruneOptions{Handler: repo.DeleteObject}); err != nil {
+		return err
+	}
+	left, err := filepath.Glob(filepath.Join(v.dir, "objects", "pack", "tmp_obj_*"))
+	if err != nil {
+		return err
+	}
+	return discard(left)
 }
 
 // edit는 문서 하나의 변경이다. blob이 비면 지운다.
