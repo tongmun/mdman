@@ -97,3 +97,68 @@ func TestSweepKeepsHistory(t *testing.T) {
 		t.Errorf("원문이 남았다: %q", left)
 	}
 }
+
+// rewound는 leak.md까지 올린 뒤 origin이 그 앞으로 돌아가고, 훅이 이제 그 문서를 거절하는 처지를 만든다.
+func rewound(t *testing.T, ix index, first func(l *Library)) (l *Library, data string) {
+	t.Helper()
+	o, data := newOrigin(t), t.TempDir()
+	hook := filepath.Join(o.bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l = newLibrary(t, ix, Config{Data: data, GitDir: o.secrets})
+	put(t, l, "good.md", "가\n")
+	good := run(t, o.bare, "rev-parse", "main")
+	put(t, l, "leak.md", synthetic+"\n")
+	if first != nil {
+		first(l)
+	}
+	run(t, o.bare, "update-ref", "refs/heads/main", good)
+	run(t, o.bare, "reflog", "expire", "--expire=now", "--all")
+	run(t, o.bare, "gc", "-q", "--prune=now")
+	if err := os.WriteFile(hook, []byte(originHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return l, data
+}
+
+// origin에 있던 문서도 origin이 뒤로 간 뒤 거절되면 원문을 남기지 않는다.
+func TestRewoundOriginRejects(t *testing.T) {
+	eachIndex(t, func(t *testing.T, ix index) {
+		l, data := rewound(t, ix, func(l *Library) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.sweep(); l.litter || len(l.vault.known) == 0 {
+				t.Fatal("기억하지 않았다")
+			}
+		})
+		l.cycle(context.Background())
+		if left := remains(t, data); len(left) != 0 {
+			t.Errorf("원문이 남았다: %q", left)
+		}
+		if !missing(l, "leak.md") || missing(l, "good.md") {
+			t.Error("거절된 것만 물려야 한다")
+		}
+		run(t, l.vault.dir, "fsck", "--strict")
+	})
+}
+
+// origin이 뒤로 간 줄 모르고 낸 문서가 함께 딸려 간 옛 문서의 거절을 뒤집어쓰지 않는다.
+func TestRewoundOriginSparesOthers(t *testing.T) {
+	eachIndex(t, func(t *testing.T, ix index) {
+		l, data := rewound(t, ix, nil)
+		if r := put(t, l, "innocent.md", "무관\n"); !r.Pushed {
+			t.Errorf("올리지 못했다: %+v %+v", r, gitState(t, l))
+		}
+		if missing(l, "innocent.md") || !missing(l, "leak.md") {
+			t.Error("거절된 것만 물려야 한다")
+		}
+		text, err := l.Report(context.Background())
+		if err != nil || !strings.Contains(text, "leak.md: 보관하지 않았다") || strings.Contains(text, "innocent.md: ") {
+			t.Errorf("%v %s", err, text)
+		}
+		if left := remains(t, data); len(left) != 0 {
+			t.Errorf("원문이 남았다: %q", left)
+		}
+	})
+}

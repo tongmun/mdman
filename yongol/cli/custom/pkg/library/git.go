@@ -183,6 +183,10 @@ func (v *vault) setOrigin(to plumbing.Hash) error {
 	if err := v.point(synced, to); err != nil {
 		return err
 	}
+	// origin이 뒤로 갔거나 딴 이력이 됐으면 기억한 객체가 더는 origin에 없을 수 있다. 나중에 거절되면 치워야 한다.
+	if _, err := after(v.open(), v.origin, to); err != nil {
+		clear(v.known)
+	}
 	v.origin = to
 	return nil
 }

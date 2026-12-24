@@ -324,7 +324,17 @@ func (l *Library) send(ctx context.Context, r *remote) error {
 		case errors.As(err, &no) && len(steps) > 1:
 			err, most = nil, len(steps)/2
 		case errors.As(err, &no):
-			err, most = l.unpick(ctx, steps[0], no.reason), 0
+			// origin이 뒤로 갔으면 이 커밋이 아니라 함께 딸려 간 옛 커밋이 걸린 것일 수 있다. 맞춰 보고 달라졌으면 다시 고른다.
+			most = 0
+			if err = l.align(ctx, r); err != nil {
+				break
+			}
+			l.mu.Lock()
+			moved := l.vault.origin != from
+			l.mu.Unlock()
+			if !moved {
+				err = l.unpick(ctx, steps[0], no.reason)
+			}
 		case errors.Is(err, errDiverged) && !aligned:
 			aligned, most = true, 0
 			err = l.align(ctx, r)
