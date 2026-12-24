@@ -62,7 +62,7 @@ func drivePath(f driveFile, tag bool) string {
 		if len(dir) > room/2 {
 			dir = clip(dir, room/2-1)
 			i := strings.LastIndexByte(dir, '/') + 1
-			// 잘린 마디가 .git이나 빈 이름이 될 수 있다.
+			// 잘린 마디가 Git의 이름이나 빈 이름이 될 수 있다.
 			dir = dir[:i] + cleanName(dir[i:])
 		}
 		if dir != "" {

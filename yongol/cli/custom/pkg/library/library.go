@@ -641,7 +641,7 @@ func (l *Library) accept(ctx context.Context, sender, path, content string) (w *
 		}
 	}
 	if !admitted(path, link, taken) {
-		return nil, false, false, invalid("그 경로에는 받지 않습니다. 문서 영역 안의 .md 상대 경로를 주세요. 절대 경로, .., .git, 링크, drive/ 아래, 폴더나 다른 문서와 겹치는 자리는 받지 않습니다")
+		return nil, false, false, invalid("그 경로에는 받지 않습니다. 문서 영역 안의 .md 상대 경로를 주세요. 절대 경로, .., Git의 이름(.git, .gitmodules, .gitattributes와 그 변형), 링크, drive/ 아래, 폴더나 다른 문서와 겹치는 자리는 받지 않습니다")
 	}
 	// 색인에 닿지 않으면 커밋하기 전에 그만둔다.
 	if _, _, err := l.store.byPath(ctx, path); err != nil {

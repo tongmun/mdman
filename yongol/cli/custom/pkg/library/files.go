@@ -4,6 +4,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -27,11 +29,38 @@ func safePath(p string) bool {
 	return true
 }
 
-// gitReserved는 Git이 자기 폴더로 알아보는 이름(.git과 그 변형)이 경로에 있는지 본다.
-// go-git이 트리에서 꺼내기를 거절하는 기준과 같아야 하므로 빈 트리에 물어본다.
+// gitReserved는 Git이 자기 것으로 알아보는 이름이 경로에 있는지 본다.
+// .git과 그 변형은 go-git이 트리에서 꺼내기를 거절하는 기준과 같아야 하므로 빈 트리에 물어본다.
 func gitReserved(p string) bool {
 	_, err := new(object.Tree).FindEntry(p)
-	return err != object.ErrEntryNotFound && err != object.ErrDirectoryNotFound
+	return err != object.ErrEntryNotFound && err != object.ErrDirectoryNotFound || slices.ContainsFunc(strings.Split(p, "/"), gitFile)
+}
+
+// gitDot은 NTFS가 .gitmodules나 .gitattributes로 여는 이름이다. 짧은 이름(8.3)과 끝의 점·공백, 스트림(:)까지
+// Git의 is_ntfs_dot_generic(path.c)과 같다.
+var gitDot = regexp.MustCompile(`^(?:\.git(?:modules|attributes)|git(?:mod|att)~[1-4]|gi7(?:eba|d29)~[1-9]|gi7(?:eb|d2)~[1-9][0-9]|` +
+	`gi7[ed]~[1-9][0-9]{2}|gi7~[1-9][0-9]{3}|gi~[1-9][0-9]{4}|g~[1-9][0-9]{5}|~[1-9][0-9]{6})[ .]*(?::|$)`)
+
+// gitFile은 Git이 저장소의 설정으로 읽는 파일의 이름(.gitmodules, .gitattributes와 그 변형)인지 본다. 그 자리가 폴더이면
+// git fsck가 오류로 보고, 검사하는 원격은 푸시를 거절한다. .gitignore와 .mailmap은 링크일 때만 문제라서 막지 않는다.
+func gitFile(name string) bool {
+	name = strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, name)
+	if gitDot.MatchString(name) {
+		return true
+	}
+	// HFS+가 이름에서 무시하는 글자. Git의 next_hfs_char(utf8.c)와 같다.
+	seen := strings.Map(func(r rune) rune {
+		if 0x200c <= r && r <= 0x200f || 0x202a <= r && r <= 0x202e || 0x206a <= r && r <= 0x206f || r == 0xfeff {
+			return -1
+		}
+		return r
+	}, name)
+	return seen == ".gitmodules" || seen == ".gitattributes"
 }
 
 func markdownName(name string) bool {
