@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -97,7 +98,14 @@ func extract(ctx context.Context, f *os.File, size int64, name string) (string, 
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	var reader gofast.Extractor
-	doc, err := reader.Extract(ctx, f, size, &core.Options{Name: name, Workers: 2})
+	// 글자만 있는 원본은 통째로 메모리에 오른다. UTF-16이어도 이 크기를 넘으면 Markdown의 상한을 넘는다.
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".txt", ".csv", ".tsv":
+		if size > 2*maxMarkdown {
+			return "", errTooLong
+		}
+	}
+	doc, err := reader.Extract(ctx, f, size, &core.Options{Name: name, Workers: 2, Limits: core.Limits{MaxTextBytes: maxExtract}})
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", errors.New("변환이 3분 안에 끝나지 않았다")
@@ -106,6 +114,9 @@ func extract(ctx context.Context, f *os.File, size int64, name string) (string, 
 	}
 	if doc == nil {
 		return "", errors.New("변환기가 문서를 돌려주지 않았다")
+	}
+	if cutShort(doc) {
+		return "", errors.New("원본의 글자가 너무 많아 다 읽지 못한다")
 	}
 	// 기본 렌더러는 시트 이름을 빼므로 시트마다 제목을 단다.
 	if len(doc.Parts) > 0 && doc.Parts[0].Kind == core.PartSheet {
@@ -118,9 +129,31 @@ func extract(ctx context.Context, f *os.File, size int64, name string) (string, 
 			b.WriteString(part.Markdown())
 			b.WriteString("\n\n")
 		}
-		return cleanBody(b.String())
+		return fit(b.String())
 	}
-	return cleanBody(doc.Markdown())
+	return fit(doc.Markdown())
+}
+
+// maxExtract는 변환기가 메모리에 들고 있을 글자의 상한이다. 표의 칸과 문단마다 드는 몫도 변환기가 여기에 더해 센다.
+var maxExtract int64 = 64 << 20
+
+var errTooLong = errors.New("Markdown이 16MiB보다 크다")
+
+func fit(body string) (string, error) {
+	if len(body) > maxMarkdown {
+		return "", errTooLong
+	}
+	return cleanBody(body)
+}
+
+// cutShort는 글자의 상한에 걸려 뒤가 잘렸는지 본다. 잘린 문서를 온전한 것처럼 보관하지 않으려는 것이다.
+func cutShort(doc *core.Document) bool {
+	over := func(w core.Warning) bool {
+		return w.Code == core.WarnLimitExceeded && strings.HasPrefix(w.Message, core.TextLimitMessage(""))
+	}
+	return slices.ContainsFunc(doc.Warnings, over) ||
+		slices.ContainsFunc(doc.Parts, func(p core.Part) bool { return slices.ContainsFunc(p.Warnings, over) }) ||
+		slices.ContainsFunc(doc.Children, cutShort)
 }
 
 // verbatim은 이미 Markdown인 원본을 그대로 읽는다.
@@ -130,7 +163,7 @@ func verbatim(f *os.File) (string, error) {
 		return "", errors.New("받은 원본을 읽지 못했다")
 	}
 	if len(b) > maxMarkdown {
-		return "", errors.New("Markdown이 16MiB보다 크다")
+		return "", errTooLong
 	}
 	return cleanBody(string(b))
 }
