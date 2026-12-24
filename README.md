@@ -23,6 +23,7 @@ MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버�
 
 - 문서 맨 위의 프런트매터에 MDMan이 출처, 낸 쪽, 시각을 적는다.
 - 변환본은 `drive/` 아래에 둔다. PDF 스캔본과 그림은 변환하지 않고 색인에 "OCR 대기"로 적는다. 한글 파일(`.hwp`, `.hwpx`)은 변환하지 못한다.
+- 이미 보관된 문서라도 `.gitattributes/a.md`처럼 경로에 Git의 이름(`.git`, `.gitmodules`, `.gitattributes`와 그 변형)이 들어 있으면 같은 이름으로 고쳐 낼 수 없다. 읽고 찾는 것은 된다.
 
 ## Kubernetes에 올리기
 
