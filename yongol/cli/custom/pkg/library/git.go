@@ -148,6 +148,16 @@ func (v *vault) setOrigin(to plumbing.Hash) error {
 	return nil
 }
 
+// sweep은 어느 가지에서도 닿지 않는 객체를 지운다. 물린 문서의 원문을 저장소에 남기지 않으려는 것이다.
+// 받아 온 묶음(pack)은 origin에 있던 것이라 건드리지 않는다. 아직 가지에 달지 않은 객체가 없을 때 불러야 한다.
+func (v *vault) sweep() error {
+	repo, err := git.Open(v.open(), nil)
+	if err != nil {
+		return err
+	}
+	return repo.Prune(git.PruneOptions{Handler: repo.DeleteObject})
+}
+
 // edit는 문서 하나의 변경이다. blob이 비면 지운다.
 type edit struct {
 	path string
@@ -427,32 +437,40 @@ func after(st storage.Storer, from, to plumbing.Hash) ([]plumbing.Hash, error) {
 }
 
 // replay는 커밋들의 변경을 base 위에 차례로 다시 얹는다. 내용이 이미 같은 문서는 다시 쓰지 않는다.
-func replay(st storage.Storer, commits []plumbing.Hash, base plumbing.Hash) (plumbing.Hash, error) {
+// 폴더와 문서의 자리가 겹쳐 얹을 수 없는 커밋은 빼고 까닭과 함께 돌려준다.
+func replay(st storage.Storer, commits []plumbing.Hash, base plumbing.Hash) (plumbing.Hash, []refused, error) {
+	var out []refused
 	for _, h := range commits {
 		c, edits, err := changes(st, h)
 		if err != nil {
-			return base, err
+			return base, nil, err
 		}
 		var keep []edit
 		for _, e := range edits {
 			if !e.blob.IsZero() {
 				have, err := find(st, base, e.path)
 				if err != nil {
-					return base, err
+					return base, nil, err
 				}
 				if same, err := sameContent(st, have, e.blob); err != nil {
-					return base, err
+					return base, nil, err
 				} else if same {
 					continue
 				}
 			}
 			keep = append(keep, e)
 		}
-		if base, err = commit(st, base, keep, c.Message, c.Committer.When); err != nil {
-			return base, err
+		next, err := commit(st, base, keep, c.Message, c.Committer.When)
+		if errors.Is(err, errOccupied) {
+			out = append(out, refused{edits, err.Error()})
+			continue
 		}
+		if err != nil {
+			return base, nil, err
+		}
+		base = next
 	}
-	return base, nil
+	return base, out, nil
 }
 
 // sameContent는 MDMan이 쓴 항목을 빼고 견준다. 출처가 다르면 다른 문서로 본다.
@@ -476,7 +494,7 @@ func sameContent(st storage.Storer, a, b plumbing.Hash) (bool, error) {
 // remote는 자격을 갖춘 origin이다. 자격은 쓸 때마다 Secret에서 읽고 저장소 설정에 남기지 않는다.
 type remote struct {
 	url  string
-	auth transport.AuthMethod
+	keys *gitssh.PublicKeys
 }
 
 // keyed는 접속 시간 상한을 더한 SSH 공개 키 인증이다.
@@ -517,7 +535,22 @@ func readRemote(dir string) (*remote, error) {
 	}
 	keys.HostKeyCallback = hosts.HostKeyCallback()
 	keys.HostKeyAlgorithms = hosts.HostKeyAlgorithms(net.JoinHostPort(at.Host, strconv.Itoa(port)))
-	return &remote{url, keyed{keys}}, nil
+	return &remote{url, keys}, nil
+}
+
+// patience는 원격이 호스트 키를 내보일 때까지 기다리는 시간이다. 접속만 받고 답하지 않는 원격을 일찍 가려낸다.
+var patience = 20 * time.Second
+
+// greeted는 이번 접속에 쓸 자격과, 원격이 호스트 키를 내보이면 닫히는 통로다.
+func (r *remote) greeted() (transport.AuthMethod, <-chan struct{}) {
+	met, once := make(chan struct{}), new(sync.Once)
+	keys := *r.keys
+	check := keys.HostKeyCallback
+	keys.HostKeyCallback = func(host string, at net.Addr, key ssh.PublicKey) error {
+		once.Do(func() { close(met) })
+		return check(host, at, key)
+	}
+	return keyed{&keys}, met
 }
 
 func (r *remote) on(st storage.Storer) *git.Remote {
@@ -525,22 +558,33 @@ func (r *remote) on(st storage.Storer) *git.Remote {
 }
 
 // within은 f를 시간 안에 끝낸다. go-git의 SSH는 악수하는 동안 ctx를 보지 않으므로, 넘기면 기다리지 않고 돌아온다.
-func within(ctx context.Context, limit time.Duration, f func(context.Context) error) error {
+func within(ctx context.Context, limit time.Duration, met <-chan struct{}, f func(context.Context) error) error {
 	c, cancel := context.WithTimeout(ctx, limit)
+	silent := time.NewTimer(patience)
+	defer silent.Stop()
 	done := make(chan error, 1)
 	go func() {
 		defer cancel()
 		done <- f(c)
 	}()
-	select {
-	case err := <-done:
-		return err
-	case <-c.Done():
+	for {
 		select {
 		case err := <-done:
 			return err
-		default:
-			return c.Err()
+		case <-silent.C:
+			select {
+			case <-met:
+			default:
+				cancel()
+				return context.DeadlineExceeded
+			}
+		case <-c.Done():
+			select {
+			case err := <-done:
+				return err
+			default:
+				return c.Err()
+			}
 		}
 	}
 }
@@ -581,8 +625,9 @@ func (d *declined) Error() string { return d.reason }
 // push는 커밋 하나까지를 origin의 가지에 올린다. 강제로 덮어쓰지 않는다.
 func (v *vault) push(ctx context.Context, r *remote, tip plumbing.Hash, limit time.Duration) error {
 	said := &spoken{}
-	err := within(ctx, limit, func(c context.Context) error {
-		return r.on(v.open()).PushContext(c, &git.PushOptions{RemoteName: "origin", Auth: r.auth, Progress: said,
+	auth, met := r.greeted()
+	err := within(ctx, limit, met, func(c context.Context) error {
+		return r.on(v.open()).PushContext(c, &git.PushOptions{RemoteName: "origin", Auth: auth, Progress: said,
 			RefSpecs: []config.RefSpec{config.RefSpec(tip.String() + ":" + branch.String())}})
 	})
 	switch {
@@ -606,8 +651,9 @@ func (v *vault) push(ctx context.Context, r *remote, tip plumbing.Hash, limit ti
 
 // fetch는 origin 가지의 끝을 받아 온다. 가지가 아직 없으면 빈 해시다.
 func (v *vault) fetch(ctx context.Context, r *remote, limit time.Duration) (plumbing.Hash, error) {
-	err := within(ctx, limit, func(c context.Context) error {
-		return r.on(v.open()).FetchContext(c, &git.FetchOptions{RemoteName: "origin", Auth: r.auth, Tags: git.NoTags, Force: true,
+	auth, met := r.greeted()
+	err := within(ctx, limit, met, func(c context.Context) error {
+		return r.on(v.open()).FetchContext(c, &git.FetchOptions{RemoteName: "origin", Auth: auth, Tags: git.NoTags, Force: true,
 			RefSpecs: []config.RefSpec{config.RefSpec("+" + branch.String() + ":" + fetched.String())}})
 	})
 	switch {
@@ -623,113 +669,107 @@ func (v *vault) fetch(ctx context.Context, r *remote, limit time.Duration) (plum
 	return ref.Hash(), nil
 }
 
-// align은 origin의 끝을 받아 와 이 저장소를 거기에 잇는다. 이 저장소의 끝이 바뀌었으면 참을 돌려준다.
+// attach는 받아 온 origin의 끝에 이 저장소를 이으려면 끝이 어디여야 하는지와, 얹지 못해 빠지는 커밋을 정한다. 가지는 옮기지 않는다.
 // 디스크를 잃은 뒤에는 origin이 앞서 있다. 그사이 새로 받은 문서가 있으면 origin 위에 다시 얹는다.
-func (v *vault) align(ctx context.Context, r *remote, limit time.Duration) (bool, error) {
-	tip, err := v.fetch(ctx, r, limit)
-	if err != nil {
-		return false, err
-	}
+func (v *vault) attach(tip plumbing.Hash) (plumbing.Hash, []refused, error) {
 	st, head := v.open(), v.head()
 	if tip.IsZero() {
-		return false, v.setOrigin(tip)
+		return head, nil, nil
 	}
-	if _, err := after(st, tip, head); err == nil {
-		return false, v.setOrigin(tip)
-	} else if !errors.Is(err, errDiverged) {
-		return false, err
+	if _, err := after(st, tip, head); err == nil || !errors.Is(err, errDiverged) {
+		return head, nil, err
 	}
-	next := tip
-	if _, err := after(st, head, tip); err != nil {
-		if !errors.Is(err, errDiverged) {
-			return false, err
-		}
-		// 한 번이라도 이어졌던 origin이 딴 이력이 됐으면 문서를 잃을 수 있으므로 손대지 않는다.
-		if !v.origin.IsZero() {
-			if _, err := after(st, v.origin, tip); err != nil {
-				return false, err
-			}
-		}
-		unsent, err := after(st, v.origin, head)
-		if err != nil {
-			return false, err
-		}
-		if next, err = replay(st, unsent, tip); err != nil {
-			return false, err
+	if _, err := after(st, head, tip); err == nil || !errors.Is(err, errDiverged) {
+		return tip, nil, err
+	}
+	// 한 번이라도 이어졌던 origin이 딴 이력이 됐으면 문서를 잃을 수 있으므로 손대지 않는다.
+	if !v.origin.IsZero() {
+		if _, err := after(st, v.origin, tip); err != nil {
+			return head, nil, err
 		}
 	}
-	// 가지를 먼저 옮긴다. 사이에 죽어도 보내지 못한 커밋이 많아 보일 뿐이다.
-	if err := v.setHead(next); err != nil {
-		return false, err
+	unsent, err := after(st, v.origin, head)
+	if err != nil {
+		return head, nil, err
 	}
-	return true, v.setOrigin(tip)
+	return replay(st, unsent, tip)
 }
 
-// refused는 origin이 받지 않아 물린 커밋이다.
+// refused는 origin이 받지 않거나 자리가 겹쳐 물린 커밋이다.
 type refused struct {
 	edits  []edit
 	reason string
 }
 
-// flush는 보내지 못한 커밋을 origin에 올린다. 훅이 거절하면 반씩 줄여 가며 걸린 커밋을 찾아 그것만 물리고,
-// 나머지는 그 앞에 이어 붙여 계속 보낸다. 오류가 나면 남은 커밋을 지키고 돌아온다.
-func (v *vault) flush(ctx context.Context, r *remote, limit time.Duration) (dropped []refused, moved bool, err error) {
-	st := v.open()
-	unsent, err := after(st, v.origin, v.head())
+// step은 보내지 못한 커밋 하나다.
+type step struct {
+	hash  plumbing.Hash
+	edits []edit
+}
+
+// 한 번의 push에 싣는 크기. go-git은 보낼 것을 메모리에 펼치므로 끊어서 보낸다. 커밋 하나가 이보다 크면 그것만 보낸다.
+const pushBytes = 8 << 20
+
+// batch는 from 다음부터 to까지에서 한 번에 보낼 앞부분을 고른다. most가 0보다 크면 커밋 수도 그만큼까지다.
+func batch(st storage.Storer, from, to plumbing.Hash, most int) ([]step, error) {
+	unsent, err := after(st, from, to)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	aligned := false
-	for n := len(unsent); len(unsent) > 0; {
-		err := v.push(ctx, r, unsent[n-1], limit)
-		var no *declined
-		switch {
-		case err == nil:
-			if err := v.setOrigin(unsent[n-1]); err != nil {
-				return dropped, moved, err
+	var out []step
+	size := int64(0)
+	for _, h := range unsent {
+		if most > 0 && len(out) == most {
+			break
+		}
+		c, edits, err := changes(st, h)
+		if err != nil {
+			return nil, err
+		}
+		n, err := weigh(st, c.TreeHash, edits)
+		if err != nil {
+			return nil, err
+		}
+		if size += n; len(out) > 0 && size > pushBytes {
+			break
+		}
+		out = append(out, step{h, edits})
+	}
+	return out, nil
+}
+
+// weigh는 커밋 하나가 새로 쓴 본문과 폴더 목록의 크기다. 큰 폴더에 작은 문서를 하나씩 더할 때는 폴더 목록이 본문보다 크다.
+func weigh(st storage.Storer, root plumbing.Hash, edits []edit) (int64, error) {
+	size, err := st.EncodedObjectSize(root)
+	if err != nil {
+		return 0, err
+	}
+	t, err := object.GetTree(st, root)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range edits {
+		objects := []plumbing.Hash{}
+		if !e.blob.IsZero() {
+			objects = append(objects, e.blob)
+		}
+		for i, r := range e.path {
+			if r != '/' {
+				continue
 			}
-			unsent = unsent[n:]
-			n = len(unsent)
-		case errors.As(err, &no) && n > 1:
-			n /= 2
-		case errors.As(err, &no):
-			c, edits, err := changes(st, unsent[0])
+			if dir, err := t.FindEntry(e.path[:i]); err == nil {
+				objects = append(objects, dir.Hash)
+			}
+		}
+		for _, h := range objects {
+			n, err := st.EncodedObjectSize(h)
 			if err != nil {
-				return dropped, moved, err
+				return 0, err
 			}
-			var base plumbing.Hash
-			if len(c.ParentHashes) > 0 {
-				base = c.ParentHashes[0]
-			}
-			next, err := replay(st, unsent[1:], base)
-			if err != nil {
-				return dropped, moved, err
-			}
-			if err := v.setHead(next); err != nil {
-				return dropped, moved, err
-			}
-			dropped = append(dropped, refused{edits, no.reason})
-			if unsent, err = after(st, base, next); err != nil {
-				return dropped, moved, err
-			}
-			n = len(unsent)
-		case errors.Is(err, errDiverged) && !aligned:
-			aligned = true
-			changed, err := v.align(ctx, r, limit)
-			if err != nil {
-				return dropped, moved, err
-			}
-			moved = moved || changed
-			st = v.open()
-			if unsent, err = after(st, v.origin, v.head()); err != nil {
-				return dropped, moved, err
-			}
-			n = len(unsent)
-		default:
-			return dropped, moved, err
+			size += n
 		}
 	}
-	return dropped, moved, nil
+	return size, nil
 }
 
 // gitReason은 원격 오류를 주소와 자격 값이 들어가지 않는 문장으로 바꾼다.

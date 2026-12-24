@@ -42,6 +42,7 @@ type fakeOrigin struct {
 	bare, secrets string
 	off           atomic.Bool // 접속을 끊는다
 	pushes        atomic.Int64
+	gate          atomic.Pointer[func()] // 푸시를 받기 전에 부른다
 }
 
 func newOrigin(t *testing.T) *fakeOrigin {
@@ -125,6 +126,9 @@ func (o *fakeOrigin) serve(nc net.Conn, cfg *ssh.ServerConfig) {
 				if strings.HasPrefix(p.Command, "git-receive-pack ") {
 					verb = "receive-pack"
 					o.pushes.Add(1)
+					if gate := o.gate.Load(); gate != nil {
+						(*gate)()
+					}
 				}
 				cmd := exec.Command("git", verb, o.bare)
 				cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")

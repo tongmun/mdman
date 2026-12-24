@@ -42,9 +42,15 @@ type Library struct {
 	http             *http.Client
 	close            func()
 
-	mu      sync.Mutex // 저장소와 색인에 함께 쓰는 일을 하나씩 줄 세운다
-	offline bool       // origin에 닿지 못했다. Run이 다시 닿을 때까지 Put이 기다리지 않게 한다
-	stale   bool       // 색인이 Git과 다를 수 있다
+	// wire를 쥔 쪽만 origin과 주고받고 이미 있는 커밋을 물리거나 다시 얹는다. mu보다 먼저 쥔다.
+	wire chan struct{}
+	// mu는 저장소와 색인에 함께 쓰는 일을 하나씩 줄 세운다. 네트워크를 기다리는 동안에는 쥐지 않는다.
+	// 그래서 push하는 사이에도 끝에 새 커밋이 붙을 수 있다.
+	mu      sync.Mutex
+	offline bool                // origin에 닿지 못했다. Run이 다시 닿을 때까지 Put이 기다리지 않게 한다
+	stale   bool                // 색인이 Git과 다를 수 있다
+	litter  bool                // 물린 문서의 객체가 저장소에 남아 있을 수 있다
+	claims  map[*claim]struct{} // 결과를 기다리는 Put
 }
 
 const (
@@ -61,9 +67,17 @@ func (r *Refusal) Error() string { return r.Reason }
 func invalid(reason string) error { return &Refusal{CodeInvalid, reason} }
 
 const (
-	putWait  = time.Minute      // 낸 쪽을 기다리게 하는 push의 상한
-	syncWait = 10 * time.Minute // Run에서 origin과 주고받는 상한
+	startWait = 20 * time.Second // 뜰 때 origin을 기다리는 상한. 다 못 하면 Run이 이어서 한다
+	putWait   = time.Minute      // 낸 쪽을 기다리게 하는 상한
+	syncWait  = 10 * time.Minute // origin과 한 번 주고받는 상한
 )
+
+// claim은 Put이 낸 판이 어떻게 됐는지다. 다른 쪽이 먼저 올리거나 물릴 수 있어 따로 적어 둔다.
+type claim struct {
+	edit
+	sent, dropped bool
+	reason        string
+}
 
 // Open은 보관소를 연다. origin에 닿지 못해도 열리고, 그 사실은 보고에 적힌다.
 func Open(ctx context.Context, cfg Config) (*Library, error) {
@@ -88,7 +102,8 @@ func Open(ctx context.Context, cfg Config) (*Library, error) {
 
 func open(ctx context.Context, cfg Config, ix index) (*Library, error) {
 	l := &Library{store: ix, tmp: filepath.Join(cfg.Data, "tmp"), gitDir: cfg.GitDir, driveDir: cfg.DriveDir, interval: cfg.Interval,
-		onSync: cfg.OnSync, http: &http.Client{Timeout: 30 * time.Minute}, close: func() {}, stale: true}
+		onSync: cfg.OnSync, http: &http.Client{Timeout: 30 * time.Minute}, close: func() {}, stale: true, litter: true,
+		wire: make(chan struct{}, 1), claims: map[*claim]struct{}{}}
 	if err := os.MkdirAll(l.tmp, 0o750); err != nil {
 		return nil, errors.New("MDMAN_DATA 아래에 폴더를 만들지 못했습니다")
 	}
@@ -102,7 +117,7 @@ func open(ctx context.Context, cfg Config, ix index) (*Library, error) {
 	if l.vault, err = openVault(filepath.Join(cfg.Data, "repo"), time.Now()); err != nil {
 		return nil, errors.New("MDMAN_DATA 아래의 Git 저장소를 열지 못했습니다")
 	}
-	if err := l.syncGit(ctx); err != nil {
+	if err := l.syncGit(ctx, startWait); err != nil {
 		return nil, errors.New("색인과 Git 저장소를 맞춰 보지 못했습니다")
 	}
 	return l, nil
@@ -131,10 +146,10 @@ type tally struct {
 func (t tally) changed() bool { return t != tally{} }
 
 func (l *Library) cycle(ctx context.Context) {
-	gitErr := l.syncGit(ctx)
+	gitErr := l.syncGit(ctx, 0)
 	t, driveErr := l.syncDrive(ctx)
 	if t.changed() {
-		if err := l.syncGit(ctx); err != nil {
+		if err := l.syncGit(ctx, 0); err != nil {
 			gitErr = err
 		}
 	}
@@ -165,58 +180,216 @@ func steady(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 }
 
-// syncGit은 이 저장소를 origin에 잇고, 밀린 커밋을 올리고, 색인을 Git에 맞춘다.
+// hold는 origin과 주고받을 차례를 기다린다. ctx가 먼저 끝나면 거짓이다.
+func (l *Library) hold(ctx context.Context) bool {
+	select {
+	case l.wire <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (l *Library) release() { <-l.wire }
+
+// syncGit은 이 저장소를 origin에 잇고, 밀린 커밋을 올리고, 색인을 Git에 맞춘다. wait가 0보다 크면 origin을 그만큼만 기다린다.
 // origin의 문제는 상태로 적고, 색인의 문제만 오류로 돌려준다.
-func (l *Library) syncGit(ctx context.Context) error {
+func (l *Library) syncGit(ctx context.Context, wait time.Duration) error {
+	net := ctx
+	if wait > 0 {
+		c, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		net = c
+	}
+	if !l.hold(net) {
+		return net.Err()
+	}
+	defer l.release()
+	r, problem := readRemote(l.gitDir)
+	if problem == nil {
+		problem = l.align(net, r)
+	}
+	if errors.Is(problem, errIndex) {
+		return problem
+	}
+	if err := l.refresh(ctx, problem); err != nil || problem != nil {
+		return err
+	}
+	return l.flush(ctx, net, r)
+}
+
+// refresh는 origin과 이어 본 뒤 색인을 맞추고, 문제가 있었으면 적는다.
+func (l *Library) refresh(ctx context.Context, problem error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.offline = false
-	r, err := readRemote(l.gitDir)
-	if err == nil {
-		var moved bool
-		moved, err = l.vault.align(ctx, r, syncWait)
-		l.stale = l.stale || moved
+	l.offline = problem != nil
+	// 뜬 뒤 첫 번째이거나 지난번에 다 치우지 못했으면 다시 치운다.
+	if l.litter {
+		l.sweep()
 	}
 	// 디스크를 잃었는데 origin에도 닿지 못했으면 색인을 비우지 않고 origin이 돌아오기를 기다린다.
-	if l.stale && (err == nil || errors.Is(err, errNoOrigin) || !l.vault.head().IsZero()) {
+	if l.stale && (problem == nil || errors.Is(problem, errNoOrigin) || !l.vault.head().IsZero()) {
 		if err := l.reconcile(ctx); err != nil {
 			return err
 		}
 	}
-	if err != nil {
-		l.offline = true
-		return l.note(ctx, err)
+	if problem != nil {
+		return l.note(ctx, problem)
 	}
-	_, err = l.flush(ctx, r, syncWait)
-	return err
+	return nil
 }
 
-// flush는 밀린 커밋을 올리고, 물린 문서와 origin의 상태를 색인에 적는다. l.mu를 쥐고 부른다.
-func (l *Library) flush(ctx context.Context, r *remote, limit time.Duration) ([]refused, error) {
-	before := l.vault.origin
-	dropped, moved, pushErr := l.vault.flush(ctx, r, limit)
-	l.offline = pushErr != nil
-	l.stale = l.stale || moved || len(dropped) > 0
+// align은 origin의 끝을 받아 와 이 저장소를 거기에 잇는다. l.wire를 쥐고 부른다.
+func (l *Library) align(ctx context.Context, r *remote) error {
+	tip, err := l.vault.fetch(ctx, r, syncWait)
+	if err != nil {
+		return err
+	}
+	// 받아 오는 사이에 붙은 커밋까지 보려고 여기서부터 잠근다.
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next, gone, err := l.vault.attach(tip)
+	if err != nil {
+		return err
+	}
+	if next != l.vault.head() {
+		if err := l.rewrite(ctx, next, gone); err != nil {
+			return err
+		}
+	}
+	// 가지를 먼저 옮긴다. 사이에 죽어도 보내지 못한 커밋이 많아 보일 뿐이다.
+	return l.vault.setOrigin(tip)
+}
+
+// rewrite는 물린 문서를 색인에 적은 뒤에 가지를 옮긴다. 색인에 적지 못하면 가지를 그대로 두어,
+// 받았다고 답한 문서가 아무 데도 적히지 않고 사라지는 일이 없게 한다. l.wire와 l.mu를 쥐고 부른다.
+func (l *Library) rewrite(ctx context.Context, next plumbing.Hash, gone []refused) error {
+	l.stale = true
 	c, cancel := steady(ctx)
 	defer cancel()
-	for _, d := range dropped {
-		if err := l.withdraw(c, d); err != nil {
-			return dropped, err
+	for _, g := range gone {
+		if err := l.withdraw(c, next, g); err != nil {
+			return errIndex
 		}
 	}
+	if err := l.vault.setHead(next); err != nil {
+		return err
+	}
+	for _, g := range gone {
+		l.tell(g.edits, func(w *claim) { w.dropped, w.reason = true, g.reason })
+	}
+	if len(gone) > 0 {
+		l.sweep()
+	}
+	return nil
+}
+
+// sweep은 물린 문서의 객체를 저장소에서 치운다. 객체를 쓰고 가지에 다는 일은 모두 l.mu 안에서 하므로,
+// l.mu를 쥐고 부르면 아직 달지 않은 객체를 지우지 않는다. 옛 커밋을 읽는 push와 겹치지 않게 l.wire도 쥔다.
+func (l *Library) sweep() {
+	err := l.vault.sweep()
+	if l.litter = err != nil; l.litter {
+		log.Print("물린 문서의 객체를 저장소에서 다 치우지 못했다. 다음 확인 때 다시 치운다")
+	}
+}
+
+// tell은 그 판을 낸 Put에 결과를 적어 준다.
+func (l *Library) tell(edits []edit, mark func(*claim)) {
+	for w := range l.claims {
+		for _, e := range edits {
+			if e == w.edit {
+				mark(w)
+			}
+		}
+	}
+}
+
+// send는 보내지 못한 커밋을 앞에서부터 나누어 origin에 올린다. 훅이 거절하면 반씩 줄여 가며 걸린 커밋을 찾아 그것만 물리고
+// 나머지는 계속 보낸다. 오류가 나면 남은 커밋을 지키고 돌아온다. l.wire를 쥐고 부른다.
+func (l *Library) send(ctx context.Context, r *remote) error {
+	aligned, most := false, 0
+	for {
+		l.mu.Lock()
+		from, to := l.vault.origin, l.vault.head()
+		l.mu.Unlock()
+		steps, err := batch(l.vault.open(), from, to, most)
+		if err != nil || len(steps) == 0 {
+			return err
+		}
+		err = l.vault.push(ctx, r, steps[len(steps)-1].hash, syncWait)
+		var no *declined
+		switch {
+		case err == nil:
+			err, most = l.arrived(steps), 0
+		case errors.As(err, &no) && len(steps) > 1:
+			err, most = nil, len(steps)/2
+		case errors.As(err, &no):
+			err, most = l.unpick(ctx, steps[0], no.reason), 0
+		case errors.Is(err, errDiverged) && !aligned:
+			aligned, most = true, 0
+			err = l.align(ctx, r)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (l *Library) arrived(steps []step) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range steps {
+		l.tell(s.edits, func(w *claim) { w.sent = true })
+	}
+	return l.vault.setOrigin(steps[len(steps)-1].hash)
+}
+
+// unpick은 origin이 거절한 맨 앞 커밋을 빼고 그 뒤의 것을 이어 붙인다. push하는 사이에 붙은 커밋도 함께 옮긴다.
+func (l *Library) unpick(ctx context.Context, bad step, reason string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := l.vault.open()
+	unsent, err := after(st, l.vault.origin, l.vault.head())
+	if err != nil {
+		return err
+	}
+	if len(unsent) == 0 || unsent[0] != bad.hash {
+		return errDiverged
+	}
+	next, gone, err := replay(st, unsent[1:], l.vault.origin)
+	if err != nil {
+		return err
+	}
+	return l.rewrite(ctx, next, append([]refused{{bad.edits, reason}}, gone...))
+}
+
+// flush는 밀린 커밋을 올리고 origin의 상태를 색인에 적는다. net은 origin을 기다리는 한도다. l.wire를 쥐고 부른다.
+func (l *Library) flush(ctx, net context.Context, r *remote) error {
+	l.mu.Lock()
+	before := l.vault.origin
+	l.mu.Unlock()
+	problem := l.send(net, r)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.offline = problem != nil && !errors.Is(problem, errIndex)
+	c, cancel := steady(ctx)
+	defer cancel()
 	if l.stale {
 		if err := l.reconcile(c); err != nil {
-			return dropped, err
+			return err
 		}
 	}
-	if pushErr != nil {
-		return dropped, l.note(c, pushErr)
+	if errors.Is(problem, errIndex) {
+		return problem
+	}
+	if problem != nil {
+		return l.note(c, problem)
 	}
 	detail := "커밋이 없다"
 	if h := l.vault.head(); !h.IsZero() {
 		detail = "커밋 " + h.String()
 	}
-	return dropped, l.store.mark(c, sourceGit, statusOK, detail, "", l.vault.origin != before, time.Now().UTC())
+	return l.store.mark(c, sourceGit, statusOK, detail, "", l.vault.origin != before, time.Now().UTC())
 }
 
 // note는 origin의 문제와 아직 보내지 못한 커밋의 수를 적는다.
@@ -233,9 +406,9 @@ func (l *Library) note(ctx context.Context, problem error) error {
 	return l.store.mark(c, sourceGit, status, detail, "", false, time.Now().UTC())
 }
 
-// withdraw는 origin이 받지 않아 물린 문서를 색인에 적는다. 앞 판이 있으면 앞 판을 계속 보여 준다.
-func (l *Library) withdraw(ctx context.Context, r refused) error {
-	st, head := l.vault.open(), l.vault.head()
+// withdraw는 물릴 문서를 색인에 적는다. head는 물린 뒤의 끝이다. 거기에 앞 판이 있으면 앞 판을 계속 보여 준다.
+func (l *Library) withdraw(ctx context.Context, head plumbing.Hash, r refused) error {
+	st := l.vault.open()
 	for _, e := range r.edits {
 		if e.blob.IsZero() {
 			continue
@@ -248,7 +421,7 @@ func (l *Library) withdraw(ctx context.Context, r refused) error {
 			continue
 		}
 		d.State, d.Path, d.Revision, d.Bytes, d.Retry = stateFailed, "", "", 0, false
-		d.Detail = "origin이 받지 않아 보관하지 않았다: " + r.reason
+		d.Detail = "보관하지 않았다: " + r.reason
 		for _, at := range append([]edit{e}, r.edits...) {
 			live, err := find(st, head, at.path)
 			if err != nil {
@@ -258,7 +431,7 @@ func (l *Library) withdraw(ctx context.Context, r refused) error {
 				continue
 			}
 			d.State, d.Path, d.Revision = stateReady, at.path, live.String()
-			d.Detail = "origin이 나중 판을 받지 않아 앞 판을 보여 준다: " + r.reason
+			d.Detail = "나중 판을 보관하지 못해 앞 판을 보여 준다: " + r.reason
 			break
 		}
 		if err := l.store.put(ctx, d); err != nil {
@@ -412,46 +585,77 @@ func (l *Library) Put(ctx context.Context, sender, path, markdown string) (PutRe
 	}
 	_, content := split(text)
 
+	w, changed, online, err := l.accept(ctx, sender, path, content)
+	if err != nil {
+		return none, err
+	}
+	if r, err := readRemote(l.gitDir); err == nil && online {
+		l.deliver(ctx, r)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.claims, w)
+	if w.dropped {
+		return none, &Refusal{CodeRejected, w.reason}
+	}
+	if !w.sent {
+		there, err := find(l.vault.open(), l.vault.origin, path)
+		w.sent = err == nil && there == w.blob
+	}
+	return PutResult{Path: path, Revision: w.blob.String(), Changed: changed, Pushed: w.sent}, nil
+}
+
+// deliver는 Put이 기다릴 수 있는 만큼 origin에 올려 본다.
+func (l *Library) deliver(ctx context.Context, r *remote) {
+	net, cancel := context.WithTimeout(ctx, putWait)
+	defer cancel()
+	held := l.hold(net)
+	l.mu.Lock()
+	online := !l.offline
+	if !held {
+		// 앞의 일이 이만큼 오래 걸리면 뒤의 Put은 기다리지 않는다. 앞의 일이 끝나면서 함께 올리고 이 표시도 고친다.
+		l.offline = true
+	}
+	l.mu.Unlock()
+	if !held {
+		return
+	}
+	defer l.release()
+	if online && l.flush(ctx, net, r) != nil {
+		log.Print("push 결과를 색인에 적지 못했다. PostgreSQL을 확인한다")
+	}
+}
+
+// accept는 문서를 커밋하고 색인에 적는다. online은 origin에 올려 볼 만한지다.
+func (l *Library) accept(ctx context.Context, sender, path, content string) (w *claim, changed, online bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return none, err
+		return nil, false, false, err
 	}
 	st := l.vault.open()
 	link, taken := false, false
 	if safePath(path) {
 		if link, taken, err = spot(st, l.vault.head(), path); err != nil {
-			return none, errors.New("Git 저장소를 읽지 못했습니다")
+			return nil, false, false, errors.New("Git 저장소를 읽지 못했습니다")
 		}
 	}
 	if !admitted(path, link, taken) {
-		return none, invalid("그 경로에는 받지 않습니다. 문서 영역 안의 .md 상대 경로를 주세요. 절대 경로, .., .git, 링크, drive/ 아래, 폴더나 다른 문서와 겹치는 자리는 받지 않습니다")
+		return nil, false, false, invalid("그 경로에는 받지 않습니다. 문서 영역 안의 .md 상대 경로를 주세요. 절대 경로, .., .git, 링크, drive/ 아래, 폴더나 다른 문서와 겹치는 자리는 받지 않습니다")
 	}
 	// 색인에 닿지 않으면 커밋하기 전에 그만둔다.
 	if _, _, err := l.store.byPath(ctx, path); err != nil {
-		return none, errors.New("색인을 읽지 못했습니다")
+		return nil, false, false, errors.New("색인을 읽지 못했습니다")
 	}
 	d, changed, err := l.keep(ctx, st, document{Source: sourceGit, Origin: path, Name: path, Mime: "text/markdown", Path: path, IndexedAt: time.Now().UTC()},
 		meta{Sender: sender}, content, "문서: "+path)
 	if err != nil && !errors.Is(err, errIndex) {
-		return none, errors.New("문서를 보관하지 못했습니다")
+		return nil, false, false, errors.New("문서를 보관하지 못했습니다")
 	}
 	// 색인만 놓친 것은 받은 것이다. 다음 확인 때 Git을 기준으로 맞춘다.
-	if r, err := readRemote(l.gitDir); err == nil && !l.offline {
-		dropped, err := l.flush(ctx, r, putWait)
-		if err != nil {
-			log.Print("push 결과를 색인에 적지 못했다. PostgreSQL을 확인한다")
-		}
-		for _, x := range dropped {
-			for _, e := range x.edits {
-				if e.path == path && e.blob.String() == d.Revision {
-					return none, &Refusal{CodeRejected, x.reason}
-				}
-			}
-		}
-	}
-	there, err := find(l.vault.open(), l.vault.origin, path)
-	return PutResult{Path: path, Revision: d.Revision, Changed: changed, Pushed: err == nil && there.String() == d.Revision}, nil
+	w = &claim{edit: edit{path, plumbing.NewHash(d.Revision)}}
+	l.claims[w] = struct{}{}
+	return w, changed, !l.offline, nil
 }
 
 // Document는 읽은 문서다.
@@ -492,6 +696,17 @@ func nextLine(body []byte) (line, rest []byte) {
 	return body, nil
 }
 
+// steadily는 끝 커밋을 읽는다. 읽는 사이에 커밋이 물려 객체가 치워졌으면 새 끝에서 다시 읽는다.
+func (l *Library) steadily(read func(st storage.Storer, head plumbing.Hash) error) error {
+	for {
+		head := l.vault.head()
+		err := read(l.vault.open(), head)
+		if err == nil || l.vault.head() == head {
+			return err
+		}
+	}
+}
+
 // Read는 문서 하나를 돌려준다. limit가 0보다 크면 그만큼에서 자른다.
 func (l *Library) Read(ctx context.Context, path, lines string, limit int) (Document, error) {
 	from, to, ok := span(lines)
@@ -501,14 +716,16 @@ func (l *Library) Read(ctx context.Context, path, lines string, limit int) (Docu
 	if err := ctx.Err(); err != nil {
 		return Document{}, err
 	}
-	st := l.vault.open()
-	blob, err := find(st, l.vault.head(), path)
+	var blob plumbing.Hash
+	var body []byte
+	err := l.steadily(func(st storage.Storer, head plumbing.Hash) (err error) {
+		if blob, err = find(st, head, path); err == nil && !blob.IsZero() {
+			body, err = blobText(st, blob)
+		}
+		return err
+	})
 	if err == nil && blob.IsZero() {
 		return Document{}, &Refusal{CodeNotFound, "그 경로의 문서가 없습니다"}
-	}
-	var body []byte
-	if err == nil {
-		body, err = blobText(st, blob)
 	}
 	if err != nil {
 		return Document{}, errors.New("Git 저장소를 읽지 못했습니다")
@@ -585,6 +802,7 @@ const (
 	maxPattern = 1 << 10
 	maxText    = 4 << 10
 	searchTime = 10 * time.Second
+	checkEvery = 4 << 10 // 이만큼 견줄 때마다 시간을 본다
 )
 
 // runes는 긴 줄을 견주는 동안 시간 상한을 지키게 한다. 시간이 지나면 줄이 거기서 끝난 것처럼 군다.
@@ -627,27 +845,44 @@ func (l *Library) search(ctx context.Context, q Query, limit int, until time.Tim
 	if err != nil {
 		return nil, false, invalid("정규식을 읽지 못했습니다(RE2 문법): " + err.Error())
 	}
-	st := l.vault.open()
-	files, err := listing(st, l.vault.head(), q.Path)
+	var bad error
+	err = l.steadily(func(st storage.Storer, head plumbing.Hash) error {
+		var broken error
+		matches, truncated, bad, broken = scan(ctx, st, head, q, re, limit, until)
+		return broken
+	})
 	if err != nil {
 		return nil, false, errors.New("Git 저장소를 읽지 못했습니다")
 	}
+	return matches, truncated, bad
+}
+
+// scan은 한 커밋의 문서를 훑는다. err는 부른 쪽이 그만둔 것이고 broken은 저장소를 읽지 못한 것이다.
+func scan(ctx context.Context, st storage.Storer, head plumbing.Hash, q Query, re *regexp.Regexp, limit int, until time.Time) (matches []Match, truncated bool, err, broken error) {
+	files, err := listing(st, head, q.Path)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	seen := 0
 	over := func() bool { return ctx.Err() != nil || time.Now().After(until) }
 	for _, f := range files {
 		if over() {
-			return matches, true, ctx.Err()
+			return matches, true, ctx.Err(), nil
 		}
 		body, err := blobText(st, f.blob)
 		if err != nil {
-			return nil, false, errors.New("Git 저장소를 읽지 못했습니다")
+			return nil, false, nil, err
 		}
 		for n := 1; len(body) > 0; n++ {
 			var line []byte
 			line, body = nextLine(body)
-			line = bytes.TrimSuffix(line, []byte("\n"))
-			if n%256 == 0 && over() {
-				return matches, true, ctx.Err()
+			// 줄 수로 재면 긴 줄이 많을 때 늦는다.
+			if seen += len(line); seen >= checkEvery {
+				if seen = 0; over() {
+					return matches, true, ctx.Err(), nil
+				}
 			}
+			line = bytes.TrimSuffix(line, []byte("\n"))
 			hit := false
 			if len(line) <= maxText {
 				hit = re.Match(line)
@@ -655,7 +890,7 @@ func (l *Library) search(ctx context.Context, q Query, limit int, until time.Tim
 				r := &runes{text: line, over: over}
 				hit = re.MatchReader(r)
 				if r.hit {
-					return matches, true, ctx.Err()
+					return matches, true, ctx.Err(), nil
 				}
 			}
 			if !hit {
@@ -671,7 +906,7 @@ func (l *Library) search(ctx context.Context, q Query, limit int, until time.Tim
 				size += len(`,"line":,"text":""`) + len(strconv.Itoa(n)) + jsonSize(text)
 			}
 			if size > limit {
-				return matches, true, nil
+				return matches, true, nil, nil
 			}
 			limit -= size
 			matches = append(matches, m)
@@ -680,7 +915,7 @@ func (l *Library) search(ctx context.Context, q Query, limit int, until time.Tim
 			}
 		}
 	}
-	return matches, truncated, nil
+	return matches, truncated, nil, nil
 }
 
 // Report는 어디까지 모았고 무엇이 남았는지 적는다. 색인만 읽는다.

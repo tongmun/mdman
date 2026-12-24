@@ -112,7 +112,7 @@ func TestPaths(t *testing.T) {
 		}
 	}
 	got := drivePaths([]driveFile{{ID: "1234567890", rel: "a/x.pdf"}, {ID: "abcdefghij", rel: "a/x.pdf"}, {ID: "3", rel: "n.md"}, {ID: "4", rel: "n"}, {ID: "5", rel: "b.docx"}})
-	for id, want := range map[string]string{"1234567890": "drive/a/x.pdf [12345678].md", "abcdefghij": "drive/a/x.pdf [abcdefgh].md",
+	for id, want := range map[string]string{"1234567890": "drive/a/x.pdf [1234567890].md", "abcdefghij": "drive/a/x.pdf [abcdefghij].md",
 		"3": "drive/n [3].md", "4": "drive/n [4].md", "5": "drive/b.docx.md"} {
 		if got[id] != want {
 			t.Errorf("drivePaths[%s] = %q, 기대 %q", id, got[id], want)
