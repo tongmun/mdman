@@ -58,28 +58,15 @@ func (m *memory) all(context.Context) ([]document, error) {
 	return out, nil
 }
 
-func (m *memory) readable(_ context.Context, prefix string) ([]string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []string
-	for _, d := range m.docs {
-		if d.Path != "" && strings.HasPrefix(d.Path, prefix) {
-			out = append(out, d.Path)
-		}
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-func (m *memory) known(_ context.Context, path string) (bool, error) {
+func (m *memory) byPath(_ context.Context, path string) (document, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, d := range m.docs {
 		if d.Path == path {
-			return true, nil
+			return d, true, nil
 		}
 	}
-	return false, nil
+	return document{}, false, nil
 }
 
 func (m *memory) put(_ context.Context, d document) error {

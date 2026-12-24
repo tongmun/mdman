@@ -1,20 +1,22 @@
 package library
 
 import (
-	"errors"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-git/go-git/v5/plumbing/object"
+	tm "github.com/tangine/tangine/go/pkg/tangine"
+
+	"mdman/internal/tangdown/cli/services/policy"
 )
 
-// docsDir는 읽는 쪽에 보이는 Markdown을 두는 폴더다.
-func docsDir(data string) string { return filepath.Join(data, "docs") }
-
-// safePath는 문서 경로가 docs 폴더 밖을 가리키지 않는지 본다.
+// safePath는 문서 경로가 문서 영역 밖을 가리키지 않는 상대 경로인지 본다.
 func safePath(p string) bool {
-	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsRune(p, 0) || path.Clean(p) != p {
+	if p == "" || strings.HasPrefix(p, "/") || path.Clean(p) != p {
 		return false
 	}
 	for _, part := range strings.Split(p, "/") {
@@ -25,6 +27,18 @@ func safePath(p string) bool {
 	return true
 }
 
+// gitReserved는 Git이 자기 폴더로 알아보는 이름(.git과 그 변형)이 경로에 있는지 본다.
+// go-git이 트리에서 꺼내기를 거절하는 기준과 같아야 하므로 빈 트리에 물어본다.
+func gitReserved(p string) bool {
+	_, err := new(object.Tree).FindEntry(p)
+	return err != object.ErrEntryNotFound && err != object.ErrDirectoryNotFound
+}
+
+func markdownName(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".md" || ext == ".markdown"
+}
+
 // cleanName은 드라이브의 이름 하나를 경로의 한 마디로 쓸 수 있게 고친다.
 func cleanName(name string) string {
 	name = strings.Map(func(r rune) rune {
@@ -32,62 +46,31 @@ func cleanName(name string) string {
 			return '_'
 		}
 		return r
-	}, strings.TrimSpace(name))
+	}, strings.TrimSpace(strings.ToValidUTF8(name, "_")))
 	if name == "" || name == "." || name == ".." {
 		return "_"
+	}
+	if gitReserved(name) {
+		return "_" + name
 	}
 	return name
 }
 
-// writeDoc는 Markdown을 같은 폴더의 임시 파일에 쓴 뒤 이름을 바꿔, 읽는 쪽이 쓰다 만 파일을 보지 않게 한다.
-func writeDoc(data, p string, body []byte) error {
-	if !safePath(p) {
-		return errors.New("문서 경로가 올바르지 않습니다")
-	}
-	full := filepath.Join(docsDir(data), filepath.FromSlash(p))
-	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(full), ".mdman-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(body)
-	if e := tmp.Close(); err == nil {
-		err = e
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), full)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
-}
-
-// dropDoc는 Markdown을 지우고, 비게 된 윗폴더를 docs 폴더 바로 아래까지 지운다.
-func dropDoc(data, p string) error {
-	if !safePath(p) {
-		return nil
-	}
-	root := docsDir(data)
-	full := filepath.Join(root, filepath.FromSlash(p))
-	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	for dir := filepath.Dir(full); dir != root && strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
-		if os.Remove(dir) != nil {
-			break
-		}
-	}
-	return nil
-}
-
-func readDoc(data, p string) ([]byte, error) {
-	if !safePath(p) {
-		return nil, os.ErrNotExist
-	}
-	return os.ReadFile(filepath.Join(docsDir(data), filepath.FromSlash(p)))
+// admitted는 낸 문서를 그 경로에 받아도 되는지 정책에 묻는다.
+// link는 그 경로나 윗폴더에 링크가 있는지, taken은 폴더와 문서의 자리가 겹치는지다.
+func admitted(p string, link, taken bool) bool {
+	c := tm.NewContext()
+	c.Set("path", facts{
+		"inside":   safePath(p),
+		"markdown": strings.HasSuffix(p, ".md"),
+		"plain":    utf8.ValidString(p) && !strings.ContainsFunc(p, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }),
+		"git":      gitReserved(p),
+		"drive":    strings.HasPrefix(p, sourceDrive+"/"),
+		"link":     link,
+		"taken":    taken,
+		"bytes":    int64(len(p)),
+	})
+	return holds(c, policy.CheckingNaenMunseoBateum)
 }
 
 // secretValue는 Secret을 붙인 폴더에서 값 하나를 읽는다. 없으면 빈 문자열이다.

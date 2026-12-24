@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	gofast "github.com/go-fast-docs/go-fast"
 	core "github.com/go-fast-docs/go-fast-core"
@@ -82,15 +81,13 @@ func countChars(body string) int {
 	return n
 }
 
-// cleanBody는 변환 결과를 UTF-8 Markdown으로 다듬는다. BOM과 NUL을 빼고 줄 끝을 맞춘다.
+// cleanBody는 변환 결과를 UTF-8 Markdown으로 다듬는다. 낸 문서와 같은 정규화에 더해 NUL을 뺀다.
 // 책상의 MDMan(park-jun-woo/mdman)의 cleanBody에서 가져왔다.
 func cleanBody(out string) (string, error) {
-	if !utf8.ValidString(out) {
+	body, err := normalize(strings.ReplaceAll(out, "\x00", ""))
+	if err != nil {
 		return "", errors.New("변환 결과가 UTF-8이 아니다")
 	}
-	body := strings.TrimPrefix(out, "\uFEFF")
-	body = strings.ReplaceAll(body, "\r\n", "\n")
-	body = strings.ReplaceAll(body, "\x00", "")
 	return body, nil
 }
 

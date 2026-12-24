@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// 원본의 종류. 색인에서 에이전트가 쓴 것(git)과 원본을 변환한 것(drive)을 가른다.
+// 원본의 종류. 누가 내서 Git에만 있는 것(git)과 드라이브의 원본을 변환한 것(drive)을 가른다.
 const (
 	sourceGit   = "git"
 	sourceDrive = "drive"
@@ -60,8 +60,9 @@ CREATE TABLE IF NOT EXISTS mdman.sources(
   synced_at timestamptz
 );`
 
-// document는 색인의 한 줄이다. origin은 Git에서는 저장소 안 경로, 드라이브에서는 파일 ID다.
-// path는 읽는 쪽에 보이는 Markdown의 경로이고, 읽을 Markdown이 없으면 빈 문자열이다.
+// document는 색인의 한 줄이다. origin은 낸 문서에서는 경로, 드라이브에서는 파일 ID다.
+// path는 저장소 안의 Markdown 경로이고 읽을 Markdown이 없으면 빈 문자열이다. revision은 그 Markdown의 blob 해시다.
+// 커밋 해시는 앞선 커밋이 물리면 바뀌므로 쓰지 않는다. 읽을 수 있는데 detail이 있으면 앞 판을 보여 주고 있다는 뜻이다.
 type document struct {
 	Source, Origin, Name, Mime string
 	Fingerprint, State, Detail string
@@ -82,8 +83,7 @@ type sourceState struct {
 type index interface {
 	bySource(ctx context.Context, source string) (map[string]document, error)
 	all(ctx context.Context) ([]document, error)
-	readable(ctx context.Context, prefix string) ([]string, error)
-	known(ctx context.Context, path string) (bool, error)
+	byPath(ctx context.Context, path string) (document, bool, error)
 	put(ctx context.Context, d document) error
 	remove(ctx context.Context, source, origin string) error
 	source(ctx context.Context, source string) (sourceState, error)
@@ -157,28 +157,17 @@ func (s *store) all(ctx context.Context) ([]document, error) {
 	return scanDocuments(rows)
 }
 
-// readable은 읽을 수 있는 Markdown의 경로를 경로 순으로 돌려준다. prefix가 있으면 그 값으로 시작하는 것만.
-func (s *store) readable(ctx context.Context, prefix string) ([]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT path FROM mdman.documents WHERE path IS NOT NULL AND starts_with(path, $1) ORDER BY path`, prefix)
+// byPath는 그 경로의 Markdown을 가리키는 기록을 찾는다.
+func (s *store) byPath(ctx context.Context, path string) (document, bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+documentColumns+` FROM mdman.documents WHERE path=$1`, path)
 	if err != nil {
-		return nil, err
+		return document{}, false, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
+	list, err := scanDocuments(rows)
+	if err != nil || len(list) == 0 {
+		return document{}, false, err
 	}
-	return out, rows.Err()
-}
-
-func (s *store) known(ctx context.Context, path string) (bool, error) {
-	var found bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mdman.documents WHERE path=$1)`, path).Scan(&found)
-	return found, err
+	return list[0], true, nil
 }
 
 func (s *store) put(ctx context.Context, d document) error {

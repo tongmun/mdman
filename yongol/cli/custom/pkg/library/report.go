@@ -14,11 +14,11 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-var sourceTitle = map[string]string{sourceGit: "Git 저장소(에이전트가 쓴 것)", sourceDrive: "구글 드라이브(원본을 변환한 것)"}
+var sourceTitle = map[string]string{sourceGit: "낸 문서(Git)", sourceDrive: "구글 드라이브(원본을 변환한 것)"}
 
 // summary는 공통 규격의 네 항목(업무 수행 결과, 문제점, 미처리 사항, 사용자 결정 요청)으로 보고를 쓴다.
 // 색인만 읽는다. 확인이나 변환을 새로 하지 않는다.
-func (s *server) summary(ctx context.Context, now time.Time) (string, error) {
+func (s *Library) summary(ctx context.Context, now time.Time) (string, error) {
 	docs, err := s.store.all(ctx)
 	if err != nil {
 		return "", err
@@ -65,15 +65,16 @@ func (s *server) summary(ctx context.Context, now time.Time) (string, error) {
 			problems++
 		}
 	}
-	problems += list(&b, docs, stateFailed, "받거나 변환하지 못함")
+	problems += list(&b, docs, in(stateFailed), "보관하거나 변환하지 못함")
+	problems += list(&b, docs, func(d document) bool { return d.State == stateReady && d.Detail != "" }, "앞 판을 보여 주는 문서")
 	if problems == 0 {
 		b.WriteString("- 없음\n")
 	}
 
 	b.WriteString("\n## 미처리 사항\n")
-	left := list(&b, docs, statePending, "OCR 대기")
-	left += list(&b, docs, stateUnsupported, "지원하지 않는 형식")
-	left += list(&b, docs, stateEmpty, "빈 문서")
+	left := list(&b, docs, in(statePending), "OCR 대기")
+	left += list(&b, docs, in(stateUnsupported), "지원하지 않는 형식")
+	left += list(&b, docs, in(stateEmpty), "빈 문서")
 	if left == 0 {
 		b.WriteString("- 없음\n")
 	}
@@ -99,11 +100,15 @@ func (s *server) summary(ctx context.Context, now time.Time) (string, error) {
 	return b.String(), nil
 }
 
-// list는 한 상태의 문서를 한 줄씩 쓰고 건수를 돌려준다.
-func list(b *strings.Builder, docs []document, state, title string) int {
+func in(state string) func(document) bool {
+	return func(d document) bool { return d.State == state }
+}
+
+// list는 고른 문서를 한 줄씩 쓰고 건수를 돌려준다.
+func list(b *strings.Builder, docs []document, pick func(document) bool, title string) int {
 	n := 0
 	for _, d := range docs {
-		if d.State == state {
+		if pick(d) {
 			n++
 		}
 	}
@@ -112,8 +117,8 @@ func list(b *strings.Builder, docs []document, state, title string) int {
 	}
 	fmt.Fprintf(b, "- %s %d건\n", title, n)
 	for _, d := range docs {
-		if d.State == state {
-			fmt.Fprintf(b, "  - %s/%s: %s\n", d.Source, d.Name, d.Detail)
+		if pick(d) {
+			fmt.Fprintf(b, "  - %s/%s: %s\n", d.Source, d.Name, strings.ReplaceAll(d.Detail, "\n", "\n    "))
 		}
 	}
 	return n

@@ -1,12 +1,10 @@
 # Secret은 이 매니페스트에 없다. README의 절차로 만든다.
 # 꼭 있어야 하는 것
 #   mdman-db      : pgpass(MDMan 계정의 PostgreSQL 비밀번호 파일), password
-#   mdman-tls     : tls.crt, tls.key(서버 인증서)
-#   mdman-read    : token(검색·읽기·보고 요청이 보내는 토큰)
-# 없어도 뜨는 것. 없으면 그 일만 하지 않고 보고에 적는다
-#   mdman-git     : url, username, password(Markdown을 가져올 Git 원격)
-#   mdman-drive   : credentials.json(서비스 계정 키), folder_id(읽을 폴더)
+# 없어도 뜨는 것. 없으면 그 일만 하지 않는다
 #   mdman-tongmun : url, instance, ca.crt, tls.crt, tls.key(통문 접속)
+#   mdman-git     : url, ssh-privatekey, known_hosts(Markdown을 보관할 PushMan의 저장소)
+#   mdman-drive   : credentials.json(서비스 계정 키), folder_id(읽을 폴더)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -40,14 +38,6 @@ spec:
           image: mdman
           args: ["serve"]
           env:
-            - name: MDMAN_LISTEN
-              value: ":8443"
-            - name: MDMAN_TLS_CERT
-              value: /run/mdman/tls/tls.crt
-            - name: MDMAN_TLS_KEY
-              value: /run/mdman/tls/tls.key
-            - name: MDMAN_TOKEN_FILE
-              value: /run/mdman/read/token
             - name: MDMAN_DATA
               value: /data
             - name: MDMAN_INTERVAL
@@ -66,7 +56,7 @@ spec:
               value: mdman
             - name: PGPASSFILE
               value: /run/mdman/db/pgpass
-            # 통문 세션. Secret mdman-tongmun이 없으면 주소가 비어서 통문에 접속하지 않는다.
+            # Secret mdman-tongmun이 없으면 주소가 비어서 통문에 접속하지 않는다.
             - name: TONGMUN_CLIENT_URL
               valueFrom:
                 secretKeyRef:
@@ -88,23 +78,7 @@ spec:
             # 통문 세션이 잠금 파일을 두는 곳.
             - name: XDG_CACHE_HOME
               value: /tmp
-          ports:
-            - name: https
-              containerPort: 8443
-          # 인증 없이 답하는 주소가 없으므로 포트가 열렸는지만 본다.
-          startupProbe:
-            tcpSocket:
-              port: https
-            periodSeconds: 2
-            failureThreshold: 30
-          readinessProbe:
-            tcpSocket:
-              port: https
-            periodSeconds: 5
-          livenessProbe:
-            tcpSocket:
-              port: https
-            periodSeconds: 10
+          # 문을 열지 않으므로 두드려 볼 포트가 없다. 프로세스가 끝나면 Kubernetes가 다시 띄운다.
           resources:
             requests:
               cpu: 20m
@@ -122,12 +96,6 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
-            - name: tls
-              mountPath: /run/mdman/tls
-              readOnly: true
-            - name: read
-              mountPath: /run/mdman/read
-              readOnly: true
             - name: db
               mountPath: /run/mdman/db
               readOnly: true
@@ -147,12 +115,6 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
-        - name: tls
-          secret:
-            secretName: mdman-tls
-        - name: read
-          secret:
-            secretName: mdman-read
         - name: db
           secret:
             secretName: mdman-db
@@ -163,6 +125,7 @@ spec:
           secret:
             secretName: mdman-git
             optional: true
+            defaultMode: 0440
         - name: drive
           secret:
             secretName: mdman-drive

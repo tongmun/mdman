@@ -44,7 +44,7 @@ func drivePaths(files []driveFile) map[string]string {
 
 // syncDrive는 지정한 드라이브 폴더의 원본을 색인에 맞춘다. 지난번 이후 바뀐 것이 없고 다시 받을 것도 없으면
 // 폴더를 훑지 않는다.
-func (s *server) syncDrive(ctx context.Context) (tally, error) {
+func (s *Library) syncDrive(ctx context.Context) (tally, error) {
 	var t tally
 	now := time.Now().UTC()
 	note := func(status, detail string) (tally, error) {
@@ -110,22 +110,29 @@ func (s *server) syncDrive(ctx context.Context) (tally, error) {
 		if present[id] {
 			continue
 		}
-		if err := s.store.remove(ctx, sourceDrive, id); err != nil {
+		if err := s.drop(old.Path); err != nil {
 			return t, err
 		}
-		if old.Path != "" {
-			dropDoc(s.data, old.Path)
+		if err := s.store.remove(ctx, sourceDrive, id); err != nil {
+			return t, err
 		}
 		delete(have, id)
 		t.Removed++
 	}
 
-	// 2. 다시 변환할 것은 옛 Markdown을 치우고 "차례를 기다린다"로 적어 둔다. 중간에 죽어도 다음 확인 때 이어 간다.
+	// 2. 다시 변환할 것은 "차례를 기다린다"로 적어 둔다. 중간에 죽어도 다음 확인 때 이어 간다.
+	// 옛 Markdown은 자리가 그대로면 새로 변환할 때까지 보여 주고, 자리가 바뀌었으면 치운다.
 	var todo, moved []driveFile
 	wait := func(f driveFile) error {
 		old := have[f.ID]
-		if old.Path != "" {
-			dropDoc(s.data, old.Path)
+		if old.Path != "" && old.Path == paths[f.ID] {
+			old.Name, old.Detail, old.Retry = f.rel, "원본이 바뀌어 변환 차례를 기다린다", true
+			have[f.ID] = old
+			todo = append(todo, f)
+			return s.store.put(ctx, old)
+		}
+		if err := s.drop(old.Path); err != nil {
+			return err
 		}
 		d := document{Source: sourceDrive, Origin: f.ID, Name: f.rel, Mime: f.Mime, Fingerprint: f.fingerprint(),
 			State: stateFailed, Detail: "변환 차례를 기다린다", IndexedAt: now, Retry: true}
@@ -165,7 +172,7 @@ func (s *server) syncDrive(ctx context.Context) (tally, error) {
 					rest = append(rest, f)
 					continue
 				}
-				if err := moveDoc(s.data, old.Path, want); err != nil {
+				if err := s.move(old.Path, want); err != nil {
 					rest = append(rest, f)
 					continue
 				}
@@ -193,22 +200,21 @@ func (s *server) syncDrive(ctx context.Context) (tally, error) {
 			return note(statusError, "드라이브 확인이 6시간 안에 끝나지 않았다. 다음 확인 때 이어 간다")
 		}
 		d := have[f.ID]
-		d.Detail, d.Retry = "변환을 시작했으나 끝내지 못했다", false
+		d.Detail, d.Retry, d.Fingerprint = "변환을 시작했으나 끝내지 못했다", false, f.fingerprint()
 		if err := s.store.put(ctx, d); err != nil {
 			return t, err
 		}
-		d = s.convert(c, drv, f, paths[f.ID], now)
-		if err := s.store.put(ctx, d); err != nil {
+		if d, err = s.settle(ctx, d, func() (document, string) { return s.convert(c, drv, f, paths[f.ID], now) }); err != nil {
 			return t, err
 		}
-		switch d.State {
-		case stateReady:
+		switch {
+		case d.Detail == "":
 			t.Converted++
-		case statePending:
+		case d.State == statePending:
 			t.Pending++
-		case stateUnsupported:
+		case d.State == stateUnsupported:
 			t.Unsupported++
-		case stateEmpty:
+		case d.State == stateEmpty:
 			t.Empty++
 		default:
 			t.Failed++
@@ -217,38 +223,78 @@ func (s *server) syncDrive(ctx context.Context) (tally, error) {
 	return t, s.store.mark(ctx, sourceDrive, statusOK, "폴더 "+folder, cursor, true, now)
 }
 
-func moveDoc(data, from, to string) error {
-	if !safePath(from) || !safePath(to) {
-		return errors.New("문서 경로가 올바르지 않습니다")
+// drop은 변환본 하나를 저장소에서 지운다.
+func (s *Library) drop(p string) error {
+	if p == "" {
+		return nil
 	}
-	body, err := readDoc(data, from)
+	return s.commit([]edit{{path: p}}, "드라이브에서 사라짐: "+p)
+}
+
+func (s *Library) move(from, to string) error {
+	blob, err := find(s.vault.open(), s.vault.head(), from)
 	if err != nil {
 		return err
 	}
-	if err := writeDoc(data, to, body); err != nil {
-		return err
+	if blob.IsZero() {
+		return os.ErrNotExist
 	}
-	return dropDoc(data, from)
+	return s.commit([]edit{{path: from}, {to, blob}}, "드라이브에서 옮김: "+to)
 }
 
-// convert는 원본 하나를 정책대로 다루고 색인에 적을 기록을 돌려준다.
-func (s *server) convert(ctx context.Context, drv *drive, f driveFile, want string, now time.Time) document {
+func (s *Library) commit(edits []edit, message string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next, err := commit(s.vault.open(), s.vault.head(), edits, message, time.Now())
+	if err != nil {
+		return err
+	}
+	return s.vault.setHead(next)
+}
+
+// settle은 변환한 결과를 저장소와 색인에 함께 적는다. 다시 해 볼 만한 실패면 옛 Markdown을 그대로 두고,
+// 그 밖에 읽을 것이 나오지 않았으면 이제 원본과 다른 옛 Markdown을 치운다.
+func (s *Library) settle(ctx context.Context, old document, convert func() (document, string)) (document, error) {
+	d, body := convert()
+	if d.State == stateReady {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		kept, _, err := s.keep(ctx, s.vault.open(), d, meta{Source: driveOrigin + d.Origin}, body, "드라이브 변환: "+d.Path)
+		if err == nil || errors.Is(err, errIndex) {
+			return kept, err
+		}
+		d.State, d.Path, d.Detail, d.Retry = stateFailed, "", "Markdown을 두지 못했다", true
+		s.stale = true
+		return d, s.store.put(ctx, d)
+	}
+	if d.Retry && old.Path != "" {
+		old.Detail, old.Retry = d.Detail, true
+		return old, s.store.put(ctx, old)
+	}
+	if err := s.drop(old.Path); err != nil {
+		return d, err
+	}
+	return d, s.store.put(ctx, d)
+}
+
+// convert는 원본 하나를 정책대로 다루고 색인에 적을 기록과 Markdown을 돌려준다.
+func (s *Library) convert(ctx context.Context, drv *drive, f driveFile, want string, now time.Time) (document, string) {
 	d := document{Source: sourceDrive, Origin: f.ID, Name: f.rel, Mime: f.Mime, Fingerprint: f.fingerprint(), IndexedAt: now}
 	if at, err := time.Parse(time.RFC3339, f.Modified); err == nil {
 		d.OriginTime = at.UTC()
 	}
-	fail := func(detail string, retry bool) document {
+	fail := func(detail string, retry bool) (document, string) {
 		d.State, d.Detail, d.Retry = stateFailed, detail, retry
-		return d
+		return d, ""
 	}
 	j := judge(f, document{}, false)
 	switch {
 	case j.Pending:
 		d.State, d.Detail = statePending, "그림 파일이다. OCR이 필요하다"
-		return d
+		return d, ""
 	case !j.Verbatim && !j.Extract:
 		d.State, d.Detail = stateUnsupported, "변환기가 없는 형식이다"
-		return d
+		return d, ""
 	}
 	tmp, size, err := drv.fetch(ctx, f, s.tmp)
 	if err != nil {
@@ -273,10 +319,7 @@ func (s *server) convert(ctx context.Context, drv *drive, f driveFile, want stri
 	case stateEmpty:
 		d.State, d.Detail = stateEmpty, "변환했으나 글자가 없다"
 	default:
-		if err := writeDoc(s.data, want, []byte(body)); err != nil {
-			return fail("Markdown을 두지 못했다", true)
-		}
-		d.State, d.Path, d.Bytes = stateReady, want, int64(len(body))
+		d.State, d.Path = stateReady, want
 	}
-	return d
+	return d, body
 }

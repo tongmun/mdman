@@ -4,7 +4,6 @@ namespace: mdman
 resources:
   - namespace.yaml
   - pvc.yaml
-  - service.yaml
   - deployment.yaml
 # 이미지를 둔 저장소에 맞춰 newName과 newTag를 바꾼다.
 images:

@@ -1,0 +1,59 @@
+MDMan
+Copyright (c) 2026 Park Junwoo
+https://github.com/tongmun/mdman
+
+MDMan의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전문은 LICENSE에 있다.
+
+이 저장소는 외부 모듈을 소스 트리에 포함하지 않는다. 아래는 소스에서
+직접 참조하는 모듈과 생성한 실행 파일의 주요 의존성이다. 각 프로젝트에는
+해당 라이선스가 적용된다.
+
+직접 참조 (버전은 yongol/cli/custom/go.mod가 지정한다)
+- 통문(Tongmun) Go SDK — MIT
+  https://github.com/tongmun/tongmun
+  github.com/tongmun/tongmun/go
+- go-fast, go-fast-core — MIT (go-fast-core의 유니코드 자료는 Unicode License)
+  https://github.com/go-fast-docs/go-fast
+  https://github.com/go-fast-docs/go-fast-core
+- go-git/v5, go-billy/v5 — Apache-2.0
+  https://github.com/go-git/go-git
+  https://github.com/go-git/go-billy
+- pgx/v5 — MIT
+  https://github.com/jackc/pgx
+- Tangine — MIT
+  https://github.com/tangine/tangine
+  github.com/tangine/tangine/go
+- go.yaml.in/yaml/v3 — MIT, Apache-2.0
+  https://github.com/yaml/go-yaml
+- golang.org/x/crypto, golang.org/x/crypto/x509roots/fallback — BSD-3-Clause
+  https://cs.opensource.google/go/x/crypto
+
+생성한 실행 파일
+- coder/websocket — ISC
+  https://github.com/coder/websocket
+- go-fast-email, go-fast-html, go-fast-msbin, go-fast-odf, go-fast-ooxml,
+  go-fast-pdf, go-fast-rtf, go-fast-xml — MIT
+  (go-fast-html의 유니코드 자료는 Unicode License)
+  https://github.com/go-fast-docs
+- Tangstd, Tangweb — MIT
+  https://github.com/tangine/tangstd
+  https://github.com/tangine/tangweb
+- Cobra — Apache-2.0
+  https://github.com/spf13/cobra
+- pflag — BSD-3-Clause
+  https://github.com/spf13/pflag
+- filepath-securejoin — BSD-3-Clause, MPL-2.0
+  https://github.com/cyphar/filepath-securejoin
+- circl, go-crypto — BSD-3-Clause
+  https://github.com/cloudflare/circl
+  https://github.com/ProtonMail/go-crypto
+- sha1cd, knownhosts, ssh-agent, groupcache — Apache-2.0
+  https://github.com/pjbgf/sha1cd
+  https://github.com/skeema/knownhosts
+  https://github.com/xanzy/ssh-agent
+  https://github.com/golang/groupcache
+
+용골로 생성한 백엔드, 실행 파일, 이미지는 이 저장소에 포함되지 않는다.
+실행 파일을 재배포할 때는 go version -m으로 실제 포함된 모듈과 버전을
+확인하고 Go 런타임과 직간접 의존성이 요구하는 라이선스 및 고지를
+함께 제공한다. 이 목록은 특정 실행 파일이나 이미지의 전체 고지를 대신하지 않는다.

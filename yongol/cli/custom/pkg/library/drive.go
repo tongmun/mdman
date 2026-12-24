@@ -18,6 +18,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	// 이미지에 운영체제의 인증서 묶음이 없어도 구글의 인증서를 검증할 수 있게 한다.
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 const (

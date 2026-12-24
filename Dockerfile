@@ -4,6 +4,5 @@
 FROM scratch
 COPY artifacts/backend/mdman /mdman
 USER 65532:65532
-EXPOSE 8443
 ENTRYPOINT ["/mdman"]
 CMD ["serve"]
