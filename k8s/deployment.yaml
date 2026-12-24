@@ -40,6 +40,10 @@ spec:
           imagePullPolicy: IfNotPresent
           args: ["serve"]
           env:
+            # Go가 스스로 지키려는 메모리 목표. 상한(512Mi)에 닿아 강제로 죽기 전에 쓰레기 수집을 서두르게 한다.
+            # 남긴 112Mi는 Go가 세지 않는 메모리와 순간의 넘침 몫이다. limits.memory를 바꾸면 함께 바꾼다.
+            - name: GOMEMLIMIT
+              value: 400MiB
             - name: MDMAN_DATA
               value: /data
             - name: MDMAN_INTERVAL
