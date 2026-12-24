@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,10 +57,12 @@ type vault struct {
 	dir    string
 	tip    atomic.Pointer[plumbing.Hash]
 	origin plumbing.Hash
+	// origin이 받은 이력에서 닿는다고 이미 확인한 객체. sweep이 옛 이력을 다시 훑지 않게 한다.
+	known map[plumbing.Hash]struct{}
 }
 
 // open은 저장소를 새로 연다. go-git의 저장소는 여러 고루틴이 함께 쓸 수 없어 일마다 따로 연다.
-func (v *vault) open() storage.Storer {
+func (v *vault) open() *filesystem.Storage {
 	return filesystem.NewStorage(osfs.New(v.dir), cache.NewObjectLRU(16*cache.MiByte))
 }
 
@@ -67,7 +71,7 @@ func (v *vault) head() plumbing.Hash { return *v.tip.Load() }
 // openVault는 저장소를 연다. 없으면 만들고, 끝 커밋을 읽을 수 없게 깨졌으면 옆으로 치워 두고 새로 만든다.
 // 새로 만든 저장소는 origin에서 다시 받아 온다.
 func openVault(dir string, now time.Time) (*vault, error) {
-	v := &vault{dir: dir}
+	v := &vault{dir: dir, known: map[plumbing.Hash]struct{}{}}
 	if err := tidy(dir); err != nil {
 		return nil, err
 	}
@@ -187,11 +191,32 @@ func (v *vault) setOrigin(to plumbing.Hash) error {
 // 쓰다 만 객체의 임시 파일도 지운다. 받아 온 묶음(pack)은 origin에 있던 것이라 건드리지 않는다.
 // 아직 가지에 달지 않은 객체가 없을 때 불러야 한다.
 func (v *vault) sweep() error {
-	repo, err := git.Open(v.open(), nil)
+	st := v.open()
+	// 끝까지 훑은 뒤에만 기억한다. 훑다 만 것을 기억하면 다음에 닿는 객체를 지울 수 있다.
+	sent, live := map[plumbing.Hash]struct{}{}, map[plumbing.Hash]struct{}{}
+	if err := v.reach(st, v.origin, sent); err != nil {
+		return err
+	}
+	maps.Copy(v.known, sent)
+	refs, err := st.IterReferences()
 	if err != nil {
 		return err
 	}
-	if err := repo.Prune(git.PruneOptions{Handler: repo.DeleteObject}); err != nil {
+	if err := refs.ForEach(func(r *plumbing.Reference) error {
+		if r.Type() != plumbing.HashReference {
+			return nil
+		}
+		return v.reach(st, r.Hash(), live)
+	}); err != nil {
+		return err
+	}
+	if err := st.ForEachObjectHash(func(h plumbing.Hash) error {
+		_, old := v.known[h]
+		if _, now := live[h]; old || now {
+			return nil
+		}
+		return st.DeleteLooseObject(h)
+	}); err != nil {
 		return err
 	}
 	left, err := filepath.Glob(filepath.Join(v.dir, "objects", "pack", "tmp_obj_*"))
@@ -199,6 +224,38 @@ func (v *vault) sweep() error {
 		return err
 	}
 	return discard(left)
+}
+
+// reach는 커밋에서 닿는 객체를 seen에 모은다. 이미 아는 객체 아래로는 내려가지 않는다.
+func (v *vault) reach(st storage.Storer, from plumbing.Hash, seen map[plumbing.Hash]struct{}) error {
+	for todo := []plumbing.Hash{from}; len(todo) > 0; {
+		h := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		_, old := v.known[h]
+		if _, now := seen[h]; old || now || h.IsZero() {
+			continue
+		}
+		seen[h] = struct{}{}
+		o, err := object.GetObject(st, h)
+		if err != nil {
+			return err
+		}
+		switch o := o.(type) {
+		case *object.Commit:
+			todo = append(append(todo, o.ParentHashes...), o.TreeHash)
+		case *object.Tree:
+			for _, e := range o.Entries {
+				switch e.Mode {
+				case filemode.Dir:
+					todo = append(todo, e.Hash)
+				case filemode.Submodule: // 다른 저장소의 커밋이라 여기에 없다
+				default:
+					seen[e.Hash] = struct{}{}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // edit는 문서 하나의 변경이다. blob이 비면 지운다.
@@ -665,13 +722,44 @@ type declined struct{ reason string }
 
 func (d *declined) Error() string { return d.reason }
 
+// recent는 origin의 끝보다 앞선 커밋을 없는 것처럼 보이는 저장소다. go-git은 보낼 것을 고르려고 origin이 가진 이력을 모두 읽는데,
+// 끝 커밋의 것만 빼도 보낼 것이 빠지지 않는다. 옛 판과 같은 내용으로 되돌린 문서를 한 번 더 보낼 뿐이다.
+type recent struct {
+	*filesystem.Storage
+	before []plumbing.Hash
+}
+
+func (r recent) EncodedObject(kind plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+	if slices.Contains(r.before, h) {
+		return nil, plumbing.ErrObjectNotFound
+	}
+	return r.Storage.EncodedObject(kind, h)
+}
+
+func (v *vault) recent() recent {
+	st := recent{Storage: v.open()}
+	if c, err := object.GetCommit(st.Storage, v.origin); err == nil {
+		st.before = c.ParentHashes
+	}
+	return st
+}
+
 // push는 커밋 하나까지를 origin의 가지에 올린다. 강제로 덮어쓰지 않는다.
 func (v *vault) push(ctx context.Context, r *remote, tip plumbing.Hash, limit time.Duration) error {
 	said := &spoken{}
 	auth, met := r.greeted()
+	short := v.recent()
 	err := within(ctx, limit, met, func(c context.Context) error {
-		return r.on(v.open()).PushContext(c, &git.PushOptions{RemoteName: "origin", Auth: auth, Progress: said,
-			RefSpecs: []config.RefSpec{config.RefSpec(tip.String() + ":" + branch.String())}})
+		send := func(st storage.Storer) error {
+			return r.on(st).PushContext(c, &git.PushOptions{RemoteName: "origin", Auth: auth, Progress: said,
+				RefSpecs: []config.RefSpec{config.RefSpec(tip.String() + ":" + branch.String())}})
+		}
+		err := send(short)
+		// origin의 끝이 알던 곳이 아니면 옛 이력까지 보아야 이어지는지 안다.
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			err = send(v.open())
+		}
+		return err
 	})
 	switch {
 	case err == nil, errors.Is(err, git.NoErrAlreadyUpToDate):
