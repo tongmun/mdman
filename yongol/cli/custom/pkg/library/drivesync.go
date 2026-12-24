@@ -251,7 +251,7 @@ func (s *Library) syncDrive(ctx context.Context) (tally, error) {
 			return t, err
 		}
 		switch {
-		case d.Detail == "":
+		case d.State == stateReady && !d.Retry:
 			t.Converted++
 		case d.State == statePending:
 			t.Pending++
@@ -364,13 +364,13 @@ func (s *Library) convert(ctx context.Context, drv *drive, f driveFile, want str
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	var body string
+	var body, note string
 	if j.Verbatim {
 		if _, err = tmp.Seek(0, io.SeekStart); err == nil {
 			body, err = verbatim(tmp)
 		}
 	} else {
-		body, err = extract(ctx, tmp, size, f.Name+exportAs[f.Mime].ext)
+		body, note, err = extract(ctx, tmp, size, f.Name+exportAs[f.Mime].ext)
 	}
 	if err != nil {
 		return fail(err.Error(), false)
@@ -381,7 +381,7 @@ func (s *Library) convert(ctx context.Context, drv *drive, f driveFile, want str
 	case stateEmpty:
 		d.State, d.Detail = stateEmpty, "변환했으나 글자가 없다"
 	default:
-		d.State, d.Path = stateReady, want
+		d.State, d.Path, d.Detail = stateReady, want, note
 	}
 	return d, body
 }

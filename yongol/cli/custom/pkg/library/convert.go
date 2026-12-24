@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -93,8 +92,8 @@ func cleanBody(out string) (string, error) {
 }
 
 // extract는 글자를 뽑을 수 있는 원본을 go-fast로 읽어 Markdown으로 만든다. Python이나 모델을 쓰지 않는다.
-// 책상의 MDMan(park-jun-woo/mdman)의 readFast에서 가져왔다.
-func extract(ctx context.Context, f *os.File, size int64, name string) (string, error) {
+// 글은 다 있고 본문 밖의 것만 빠졌으면 note에 적는다. 책상의 MDMan(park-jun-woo/mdman)의 readFast에서 가져왔다.
+func extract(ctx context.Context, f *os.File, size int64, name string) (body, note string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	var reader gofast.Extractor
@@ -102,21 +101,25 @@ func extract(ctx context.Context, f *os.File, size int64, name string) (string, 
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".txt", ".csv", ".tsv":
 		if size > 2*maxMarkdown {
-			return "", errTooLong
+			return "", "", errTooLong
 		}
 	}
 	doc, err := reader.Extract(ctx, f, size, &core.Options{Name: name, Workers: 2, Limits: core.Limits{MaxTextBytes: maxExtract}})
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", errors.New("변환이 3분 안에 끝나지 않았다")
+			return "", "", errors.New("변환이 3분 안에 끝나지 않았다")
 		}
-		return "", errors.New("원본을 읽지 못했다(손상, 암호, 또는 알 수 없는 변형)")
+		return "", "", errors.New("원본을 읽지 못했다(손상, 암호, 또는 알 수 없는 변형)")
 	}
 	if doc == nil {
-		return "", errors.New("변환기가 문서를 돌려주지 않았다")
+		return "", "", errors.New("변환기가 문서를 돌려주지 않았다")
 	}
-	if cutShort(doc) {
-		return "", errors.New("원본의 글자가 너무 많아 다 읽지 못한다")
+	some, err := cuts(doc)
+	if err != nil {
+		return "", "", err
+	}
+	if some {
+		note = trimmed
 	}
 	// 기본 렌더러는 시트 이름을 빼므로 시트마다 제목을 단다.
 	if len(doc.Parts) > 0 && doc.Parts[0].Kind == core.PartSheet {
@@ -129,9 +132,11 @@ func extract(ctx context.Context, f *os.File, size int64, name string) (string, 
 			b.WriteString(part.Markdown())
 			b.WriteString("\n\n")
 		}
-		return fit(b.String())
+		body, err = fit(b.String())
+		return body, note, err
 	}
-	return fit(doc.Markdown())
+	body, err = fit(doc.Markdown())
+	return body, note, err
 }
 
 // maxExtract는 변환기가 메모리에 들고 있을 글자의 상한이다. 표의 칸과 문단마다 드는 몫도 변환기가 여기에 더해 센다.
@@ -146,15 +151,81 @@ func fit(body string) (string, error) {
 	return cleanBody(body)
 }
 
-// cutShort는 글자의 상한에 걸려 뒤가 잘렸는지 본다. 잘린 문서를 온전한 것처럼 보관하지 않으려는 것이다.
-func cutShort(doc *core.Document) bool {
-	over := func(w core.Warning) bool {
-		return w.Code == core.WarnLimitExceeded && strings.HasPrefix(w.Message, core.TextLimitMessage(""))
+// trimmed는 글이 다 있고 본문 밖의 것만 빠진 문서의 Detail이다.
+const trimmed = "글은 다 있다. 그림, 제목, 문서 속성, 꾸밈 가운데 일부가 변환기의 상한에 걸려 빠졌다"
+
+// spared는 go-fast가 상한에 걸렸다고 알리는 말 가운데 글이 빠지지 않는 것이다. 걸린 상한은 코드로 가를 수 없고 말에만 적힌다.
+// 여기에 없는 말은 글이 빠진 것으로 본다. 변환기가 바뀌어 말이 달라져도 잘린 글을 온전한 것처럼 보관하지 않는다.
+var spared = regexp.MustCompile(`^(?:the limit on decoded bytes \(Limits\.MaxDecodedBytes\) was reached; )?(?:` + strings.Join([]string{
+	// 그림
+	`pictures [^,]*$`,
+	`the data of (?:some )?images `,
+	`the sizes? of (?:\d+ )?images? `,
+	`images (?:whose|of more|that|were given) `,
+	`\d+ (?:data: )?images? (?:was|were|has|have) `,
+	`the page has too many images to compare `,
+	// 제목과 이름
+	`the part name, made from a subject `,
+	`chart and series titles longer `,
+	`attachment file names longer `,
+	`names longer `,
+	// 문서 속성. Markdown에 적지 않는다
+	`metadata values? (?:is |are )?longer |\d+ metadata values? (?:is|are) longer `,
+	`(?:custom )?document propert(?:y|ies) |the document properties are cut off there$`,
+	`(?:names of custom document properties|custom property names) longer `,
+	`keywords past |user-defined properties past |meta elements of more than `,
+	`the page (?:declares|has) more than \d+ (?:authors|keyword declarations)`,
+	`the html element's lang is longer |the XMP metadata packet `,
+	// 자리와 꾸밈. 글은 있다
+	`elements are nested deeper [^;]*; the text is all there`,
+	`.* not used as Loc\.(?:Anchor|PageLabel)`,
+	`.* no anchor span: `,
+	`identifiers longer than \d+ bytes are not given as the anchor `,
+	`names of places longer than \d+ bytes are not anchors |the page's label is longer `,
+	`\d+ code blocks? declares? a language `,
+	`marked-content identifiers .*; their text is read `,
+	`a grid of more than \d+ cells .*; its text is laid out `,
+	`merged ranges of a sheet past \d+ were not read; their cells are given unmerged `,
+	`(?:declared|pivot) tables of a sheet past .*; their cells are given as cells of the sheet `,
+}, "|") + `)`)
+
+// cuts는 상한에 걸려 글이 빠졌으면 그 까닭을, 본문 밖의 것만 빠졌으면 some을 돌려준다.
+func cuts(doc *core.Document) (some bool, err error) {
+	look := func(ws []core.Warning) {
+		for _, w := range ws {
+			switch {
+			// 경고가 너무 많으면 뒤의 것은 수와 가장 무거운 정도만 남는다. 상한에 걸린 것이 그 안에 있을 수 있다.
+			case w.Code == core.WarnWarningsOmitted && w.Severity == core.SeverityError:
+				err = errCut
+			case w.Code != core.WarnLimitExceeded:
+			case strings.HasPrefix(w.Message, core.TextLimitMessage("")):
+				err = errors.New("원본의 글자가 너무 많아 다 읽지 못한다")
+			case spared.MatchString(w.Message):
+				some = true
+			default:
+				err = errCut
+			}
+			if err != nil {
+				return
+			}
+		}
 	}
-	return slices.ContainsFunc(doc.Warnings, over) ||
-		slices.ContainsFunc(doc.Parts, func(p core.Part) bool { return slices.ContainsFunc(p.Warnings, over) }) ||
-		slices.ContainsFunc(doc.Children, cutShort)
+	look(doc.Warnings)
+	for i := 0; i < len(doc.Parts) && err == nil; i++ {
+		look(doc.Parts[i].Warnings)
+	}
+	for i := 0; i < len(doc.Children) && err == nil; i++ {
+		if doc.Children[i] == nil {
+			continue
+		}
+		var under bool
+		under, err = cuts(doc.Children[i])
+		some = some || under
+	}
+	return some, err
 }
+
+var errCut = errors.New("변환기의 상한(칸 수, 겹친 깊이 등)에 걸려 글이 빠진다")
 
 // verbatim은 이미 Markdown인 원본을 그대로 읽는다.
 func verbatim(f *os.File) (string, error) {

@@ -66,7 +66,8 @@ func (s *Library) summary(ctx context.Context, now time.Time) (string, error) {
 		}
 	}
 	problems += list(&b, docs, in(stateFailed), "보관하거나 변환하지 못함")
-	problems += list(&b, docs, func(d document) bool { return d.State == stateReady && d.Detail != "" }, "앞 판을 보여 주는 문서")
+	problems += list(&b, docs, func(d document) bool { return d.State == stateReady && d.Detail != "" && d.Detail != trimmed }, "앞 판을 보여 주는 문서")
+	problems += list(&b, docs, func(d document) bool { return d.State == stateReady && d.Detail == trimmed }, "본문 밖의 것이 일부 빠진 문서")
 	if problems == 0 {
 		b.WriteString("- 없음\n")
 	}

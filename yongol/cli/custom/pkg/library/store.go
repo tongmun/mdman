@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS mdman.sources(
 
 // document는 색인의 한 줄이다. origin은 낸 문서에서는 경로, 드라이브에서는 파일 ID다.
 // path는 저장소 안의 Markdown 경로이고 읽을 Markdown이 없으면 빈 문자열이다. revision은 그 Markdown의 blob 해시다.
-// 커밋 해시는 앞선 커밋이 물리면 바뀌므로 쓰지 않는다. 읽을 수 있는데 detail이 있으면 앞 판을 보여 주고 있다는 뜻이다.
+// 커밋 해시는 앞선 커밋이 물리면 바뀌므로 쓰지 않는다. 읽을 수 있는데 detail이 있으면 앞 판을 보여 주고 있거나 본문 밖의 것이 일부 빠졌다는 뜻이다.
 type document struct {
 	Source, Origin, Name, Mime string
 	Fingerprint, State, Detail string
