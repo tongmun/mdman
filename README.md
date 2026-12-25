@@ -25,7 +25,7 @@ MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버�
 | 에이전트나 사람이 쓴 문서 받기 | 아직 길이 없다 |
 | 에이전트의 읽기와 찾기, 보고 | 아직 길이 없다 |
 
-웹 열람을 생성하려면 용골에 아래 세 기능이 있어야 한다. 1.1.0에는 없고 개발 중이다.
+웹 열람을 생성하려면 아래 세 기능을 지원하는 용골이 필요하다. 로컬에서 확인한 1.1.0 실행 파일도 빌드에 따라 지원 여부가 달랐다. 판 번호만으로 판단하지 않는다.
 
 1. 매니페스트의 `backend.auth.type: tongmun`
 2. `/`로 끝나는 경로(`/mdman/`)
@@ -36,6 +36,8 @@ MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버�
 - 이미 보관된 문서라도 `.gitattributes/a.md`처럼 경로에 Git의 이름(`.git`, `.gitmodules`, `.gitattributes`와 그 변형)이 들어 있으면 같은 이름으로 고쳐 낼 수 없다. 읽고 찾는 것은 된다.
 
 ## 웹 열람
+
+외부 기준 주소는 `https://jw.tongmun.com/mdman/`이다. 통문에 MDMan을 등록하고 사용자에게 서비스 접근과 문서 열람을 각각 허용해야 한다. 아래는 구현된 경로이며 운영 공개 여부는 별도로 확인해야 한다. 첨부 파일은 제공하지 않는다.
 
 | 경로 | 응답 |
 |---|---|
@@ -124,7 +126,7 @@ docker push "localhost:30500/mdman:$tag"
 | `mdman-git` | `url`(PushMan의 저장소. 예: `ssh://git@pushman.pushman.svc:2222/docs.git`), `ssh-privatekey`(PushMan에 등록한 키), `known_hosts`(PushMan의 호스트 키) | 푸시하지 않고 MDMan의 디스크에만 보관한다. 허용한 문서는 웹에서 읽을 수 있다 |
 | `mdman-drive` | `credentials.json`(볼 폴더만 공유한 서비스 계정의 키), `folder_id` | 드라이브를 확인하지 않는다 |
 
-4. MsgMan에 알리려면 인스턴스의 승인에 발행 주제 `<인스턴스>.result`, `<인스턴스>.status`와 구독 주제 `<인스턴스>.status.requested`를 넣는다. **승인을 먼저 고치고 새 판을 올린다.** 승인되지 않은 주제가 하나라도 있으면 MsgMan이 등록을 통째로 거절한다. MsgMan은 통문과 같은 승인 목록을 쓴다. 절차는 [통문 README의 "승인과 철회"](https://github.com/tongmun/tongmun#승인과-철회)에 있다.
+4. MsgMan에 알리려면 먼저 인스턴스에 발행 주제 `<인스턴스>.result`, `<인스턴스>.status`와 구독 주제 `<인스턴스>.status.requested`를 승인한다. 요청한 주제 하나라도 승인 범위를 벗어나면 MsgMan이 등록을 통째로 거절한다. [수동 승인](https://github.com/tongmun/tongmun#승인과-철회)과 [TRMan 관리](#연결-수명과-승인)는 구분한다.
 
 5. 올린다. 통문만 들이는 정책을 파드보다 먼저 둔다. 첫 시안이 떠 있으면 [아래](#첫-시안에서-올리기)를 먼저 읽는다.
 
@@ -165,6 +167,16 @@ Secret `mdman-tongmun`과 `TONGMUN_CLIENT_*`는 공용 통문 클라이언트가
 ```sh
 kubectl -n mdman rollout restart deployment/mdman
 ```
+
+### 연결 수명과 승인
+
+[원본 확인](yongol/cli/custom/pkg/library/library.go)에서 변환·대기·실패·삭제 등 집계에 변화가 있을 때 [발행 코드](yongol/cli/custom/pkg/service/serve.go)가 세션을 한 번 열어 결과를 알리고 곧바로 닫는다. 종료할 때 마지막 전송을 최대 3초 기다린다. **자동 재연결과 미전송 결과 재발행은 없다.** 다음 변경이 생기면 새 결과로 다시 연결한다. 연결 실패가 문서 변환과 보관을 멈추지는 않는다.
+
+상태 요청은 세션이 살아 있는 동안에만 처리할 수 있다. [고정된 클라이언트](yongol/cli/custom/go.mod)의 상태 응답은 요청 ID를 본문에 담아 `<인스턴스>.status`로 발행한다. `reply_to`가 없어 해당 주제의 다른 승인된 구독자도 받을 수 있다. 이 점을 고려해 상태 구독 권한을 정한다.
+
+MsgMan은 승인 범위 안에서 일부 주제만 등록할 수 있다. [TRMan의 연결 확인](https://github.com/tongmun/msgman#trman-승인과-연결-확인)은 해당 승인 세대의 직접 연결과 발행·구독 주제 전체의 일치를 요구한다. TRMan에서 이름이 `mdman`이면 신원은 `spiffe://tongmun.com/ns/mdman/sa/mdman`이다. 관리 대상 목록은 권한 상한만 정하고, 실제 부여는 관리자 승인을 거친다. TRMan은 기존 수동 등록을 자동 인수하지 않는다. MDMan의 짧은 세션으로는 상시 연결을 유지하지 못하므로 웹이 정상이어도 TRMan의 준비 상태가 계속 참이 되지는 않는다.
+
+현재 배포 기준은 이 저장소의 [Deployment](k8s/deployment.yaml)다. TRMan의 공통 배포 설정만으로는 PostgreSQL 접속 정보와 드라이브·Git 연결, 웹 Service와 접근 정책을 구성하지 못한다. 이 저장소에는 별도 AsyncAPI 명세가 없다. 합성 서버로 직접 연결과 인증서 거부를 검증했으며 실제 MsgMan과 TRMan을 통한 설치·승인 전환은 검증하지 않았다.
 
 ### 첫 시안에서 올리기
 
@@ -226,7 +238,7 @@ kubectl -n mdman delete networkpolicy mdman
 
 ### 운영에서 알아 둘 것
 
-- MsgMan에는 바뀐 것이 있는 확인이 끝날 때만 잠깐 접속해 건수를 알린다. 상태 요청(`<인스턴스>.status.requested`)에도 그동안에만 답한다. 닿지 않으면 그 결과는 다시 보내지 않는다. 변환과 보관은 계속한다.
+- MsgMan에 보내는 결과는 [확인 건별로 한 번만 발행한다](#연결-수명과-승인).
 - PushMan에 닿지 않으면 디스크에 보관하고 다음 확인 때 다시 푸시한다.
 - 큰 원본을 변환하면 메모리를 많이 쓴다. 보통의 HTML은 35MB를 넘으면 상한 512Mi에 걸려 파드가 죽을 수 있다. `GOMEMLIMIT`(400MiB)은 쓰레기 수집을 서두르게 할 뿐, 꼭 필요한 메모리까지 줄이지는 못한다.
 - 저장소가 깨져 열리지 않으면 `/data/repo.broken-<숫자>`로 옮기고 origin에서 다시 받으며, 로그에 한 줄 남긴다. 푸시하지 못한 문서가 그 안에만 있을 수 있어 자동으로 지우지 않는다. 거절된 원문이 남아 있을 수 있으므로 확인한 뒤 사람이 지운다.
