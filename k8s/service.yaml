@@ -1,4 +1,5 @@
-# 클러스터 안에서 통문만 부른다: http://mdman.mdman.svc:8080
+# 웹 열람용이다. 클러스터 안에서 통문만 부른다: http://mdman.mdman.svc:8080
+# 브라우저의 HTTPS는 통문이 받고, 여기부터는 암호화하지 않은 HTTP다. MsgMan 발행은 MDMan이 나가서 접속하므로 이 Service를 쓰지 않는다.
 # 노드의 포트를 열지 않는다. NodePort나 LoadBalancer로 바꾸거나 Ingress를 붙이면 신원 헤더를 위조한 요청이 닿을 수 있다.
 # 첫 시안의 NodePort Service(30844)와 이름이 같다. 그 위에 apply하면 ClusterIP로 바뀌며 30844가 닫힌다.
 apiVersion: v1

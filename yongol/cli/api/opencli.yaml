@@ -9,7 +9,8 @@ commands:
       Markdown은 MDMAN_DATA 아래의 Git 저장소에 보관하고 MDMAN_GIT_DIR의 url, ssh-privatekey, known_hosts로 Git 원본에 푸시한다.
       색인과 상태는 PG 환경변수로 지정한 PostgreSQL에 둔다.
       자격 파일이 없으면 그 일만 하지 않는다. OCR이 필요한 원본은 변환하지 않고 "OCR 대기"로 적는다.
-      TONGMUN_CLIENT_URL 등 통문 세션 환경변수를 지정하면 바뀐 것이 있는 확인이 끝날 때마다 결과를 묶어 통문에 발행한다.
-      8080 포트에서 통문이 넘긴 읽기 화면, 폴더, 검색, 본문 요청에 HTTP로 답한다. 읽기만 한다.
+      TONGMUN_CLIENT_URL 등 공용 통문 클라이언트의 환경변수를 지정하면 바뀐 것이 있는 확인이 끝날 때마다 결과를 묶어 MsgMan에 발행한다.
+      MsgMan에는 통문을 거치지 않고 WSS 상호 TLS로 직접 접속한다. 평문 ws와 통문의 Service 주소에는 접속하지 않고 로그만 남긴다.
+      8080 포트에서 통문이 넘긴 읽기 화면, 폴더, 검색, 본문 요청에 클러스터 안의 HTTP로 답한다. 브라우저의 HTTPS는 통문이 받는다. 읽기만 한다.
       X-Tongmun-Email 헤더를 그대로 믿으므로 통문만 닿는 곳에서 띄운다. 문서는 mdman.grants 표에서 그 전자우편에 허용한 것만 보인다.
     x-tangdown: Serve

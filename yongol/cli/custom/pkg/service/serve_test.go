@@ -20,21 +20,21 @@ func TestInterval(t *testing.T) {
 	}
 }
 
-// 통문이 응답하지 않아도 원본 확인을 오래 붙잡지 않아야 한다.
-func TestSilentTongmunDoesNotBlock(t *testing.T) {
+// MsgMan이 응답하지 않아도 원본 확인을 오래 붙잡지 않아야 한다.
+func TestSilentMsgmanDoesNotBlock(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("TONGMUN_CLIENT_INSTANCE", "mdman-test")
-	for _, url := range []string{"", "ws://" + l.Addr().String() + "/ws"} {
-		t.Setenv("TONGMUN_CLIENT_URL", url)
+	ca := newAuthority(t)
+	client := ca.client(testURI, time.Now().Add(time.Hour))
+	for _, address := range []string{"", "wss://" + l.Addr().String() + "/ws"} {
+		configure(t, address, ca.pem(), client)
 		began := time.Now()
 		tell(context.Background(), "success", map[string]int64{"converted": 1})
 		if d := time.Since(began); d > 6*time.Second {
-			t.Errorf("%q: %s 동안 붙잡았다", url, d)
+			t.Errorf("%q: %s 동안 붙잡았다", address, d)
 		}
 	}
 }

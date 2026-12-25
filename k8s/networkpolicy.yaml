@@ -1,4 +1,5 @@
 # 통문 파드만 들인다. MDMan은 X-Tongmun-Email을 그대로 믿으므로 다른 파드가 닿으면 누구로든 꾸밀 수 있다.
+# 들어오는 것만 정한다. MsgMan, PushMan, PostgreSQL로 나가는 접속은 막지 않는다.
 # 네트워크 플러그인이 NetworkPolicy를 지원하지 않거나 꺼 두었으면 오류 없이 무시된다. README대로 막히는지 확인한다.
 # 파드가 도는 노드에서 오는 것은 막지 못한다. 상태 확인도 그 길로 온다.
 apiVersion: networking.k8s.io/v1

@@ -3,6 +3,7 @@ module mdman
 go 1.23
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-fast-docs/go-fast v0.15.0
 	github.com/go-fast-docs/go-fast-core v0.15.1

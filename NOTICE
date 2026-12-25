@@ -12,6 +12,8 @@ MDMan의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전문�
 - 통문(Tongmun) Go SDK — MIT
   https://github.com/tongmun/tongmun
   github.com/tongmun/tongmun/go
+- coder/websocket — ISC (시험에서만 직접 참조하고, 실행 파일에는 통문 Go SDK를 거쳐 들어간다)
+  https://github.com/coder/websocket
 - go-fast, go-fast-core — MIT (go-fast-core의 유니코드 자료는 Unicode License)
   https://github.com/go-fast-docs/go-fast
   https://github.com/go-fast-docs/go-fast-core
@@ -36,8 +38,6 @@ MDMan의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전문�
   https://cs.opensource.google/go/x/crypto
 
 생성한 실행 파일
-- coder/websocket — ISC
-  https://github.com/coder/websocket
 - go-fast-email, go-fast-html, go-fast-msbin, go-fast-odf, go-fast-ooxml,
   go-fast-pdf, go-fast-rtf, go-fast-xml — MIT
   (go-fast-html의 유니코드 자료는 Unicode License)

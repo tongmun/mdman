@@ -4,26 +4,32 @@ MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버�
 
 ```
 구글 드라이브 ──(API)── MDMan ──(git push)── PushMan
-                          ├──(확인 결과)── 통문
-브라우저 ──(로그인)── 통문 ──(열람 요청)── MDMan
+                          └──(확인 결과, WSS 상호 TLS)── MsgMan
+브라우저 ──(HTTPS, 로그인)── 통문 ──(열람 요청, 클러스터 안 HTTP)── MDMan
 ```
+
+확인 결과는 통문을 거치지 않고 클러스터 안의 [MsgMan](https://github.com/tongmun/msgman)에 직접 발행한다. 웹 열람만 통문을 거친다.
 
 책상에서 쓰는 [park-jun-woo/mdman](https://github.com/park-jun-woo/mdman)과는 다른 프로그램이다. [라이선스](LICENSE) · [제3자 고지](NOTICE)
 
 ## 지금 되는 것과 안 되는 것
 
-**사람은 [통문](https://github.com/tongmun/tongmun)에 로그인해 웹으로 문서를 읽고 찾는다.** MDMan은 밖으로 여는 포트가 없고 통문이 넘긴 요청에만 답한다. 에이전트나 사람이 쓴 문서를 넣는 길과 보고를 받는 길은 아직 없다. 그 일은 통문을 통하기로 했으나 통문을 구독하는 업무가 없다. 알맹이는 `yongol/cli/custom/pkg/library/`에 있지만 부르는 곳이 없다.
+**사람은 [통문](https://github.com/tongmun/tongmun)에 로그인해 웹으로 문서를 읽고 찾는다.** MDMan은 밖으로 여는 포트가 없고 통문이 넘긴 요청에만 답한다. 에이전트나 사람이 쓴 문서를 넣는 길과 보고를 받는 길은 아직 없다. **MsgMan에서 문서나 명령을 받아 처리하는 업무는 구현하지 않았다.** 알맹이는 `yongol/cli/custom/pkg/library/`에 있지만 부르는 곳이 없다.
 
 | 하는 일 | 상태 |
 |---|---|
 | 드라이브의 원본을 Markdown으로 변환해 Git 저장소에 보관 | 된다 |
 | 보관한 문서를 PushMan에 푸시 | 된다. PushMan의 저장소를 받으면 문서를 볼 수 있다 |
-| 확인 결과를 통문에 알리기 | 된다 |
-| 웹에서 폴더 보기, 찾기, 읽기 | 구현했다. 아래 두 기능을 갖춘 용골로 생성해야 한다. [허용한 문서](#문서마다-읽을-사람-정하기)만 보인다 |
+| 확인 결과를 MsgMan에 직접 알리기 | 된다 |
+| 웹에서 폴더 보기, 찾기, 읽기 | 구현했다. 아래 세 기능을 갖춘 용골로 생성해야 한다. [허용한 문서](#문서마다-읽을-사람-정하기)만 보인다 |
 | 에이전트나 사람이 쓴 문서 받기 | 아직 길이 없다 |
 | 에이전트의 읽기와 찾기, 보고 | 아직 길이 없다 |
 
-웹 열람을 생성하려면 용골이 매니페스트의 `backend.auth.type: tongmun`과 `/`로 끝나는 경로(`/mdman/`)를 지원해야 한다. 1.1.0에는 없고 개발 중이다.
+웹 열람을 생성하려면 용골에 아래 세 기능이 있어야 한다. 1.1.0에는 없고 개발 중이다.
+
+1. 매니페스트의 `backend.auth.type: tongmun`
+2. `/`로 끝나는 경로(`/mdman/`)
+3. 통문 방식의 접속 로그에서 쿼리 빼기. 없어도 생성은 될 수 있지만 [찾은 말과 문서의 경로가 로그에 남는다](#신뢰-경계)
 
 - 문서 맨 위의 프런트매터에 MDMan이 출처, 낸 쪽, 시각을 적는다.
 - 변환본은 `drive/` 아래에 둔다. PDF 스캔본과 그림은 변환하지 않고 색인에 "OCR 대기"로 적는다. 한글 파일(`.hwp`, `.hwpx`)은 변환하지 못한다.
@@ -47,7 +53,7 @@ MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버�
 - `k8s/service.yaml`은 ClusterIP라 노드의 포트를 열지 않는다. NodePort, LoadBalancer, Ingress로 바꾸지 않는다.
 - `k8s/networkpolicy.yaml`은 `tongmun` 네임스페이스의 통문 파드(`app.kubernetes.io/name: tongmun`)만 들인다. **네트워크 플러그인이 지원할 때만 듣고, 아니면 오류 없이 무시된다.** k3s는 기본으로 지원하고, EKS의 VPC CNI는 켜야 한다.
 - 정책으로도 막지 못하는 쪽이 있다. MDMan 파드가 도는 노드의 프로세스, `kubectl port-forward`를 할 수 있는 사람, `tongmun` 네임스페이스에 파드를 만들 수 있는 사람이다. 모두 믿을 수 있어야 한다.
-- 통문과 MDMan 사이는 암호화하지 않은 HTTP다. 클러스터의 망을 믿을 수 없으면 쓰지 않는다.
+- HTTPS는 브라우저와 통문 사이까지다. 통문과 MDMan 사이는 ClusterIP로 가는 암호화하지 않은 HTTP다. 클러스터의 망을 믿을 수 없으면 쓰지 않는다.
 - 로그아웃한 뒤 남지 않도록 응답에 `Cache-Control: no-store`를 붙인다. 원문의 HTML과 스크립트는 글자로만 보이고, 그림은 받아 오지 않고 설명만 보인다.
 - 찾은 말과 연 문서의 경로는 요청 주소의 쿼리에 실린다. **통문 방식(`backend.auth.type: tongmun`)의 접속 로그에서 쿼리를 빼는 새 용골로 생성해야 한다.** 쿼리를 빼지 않는 생성기로 만든 서버는 파드의 로그에 둘 다 남긴다.
 
@@ -95,7 +101,7 @@ SELECT g.* FROM mdman.grants g WHERE NOT EXISTS (
 
 ## Kubernetes에 올리기
 
-매니페스트(`k8s/`)는 표준 자원만 쓴다. 비밀 값은 매니페스트에 없고 아래 Secret에만 둔다. 명령은 저장소 루트에서 실행한다. [위의 두 기능](#지금-되는-것과-안-되는-것)을 갖춘 용골과 Go 1.27이 필요하다.
+매니페스트(`k8s/`)는 표준 자원만 쓴다. 비밀 값은 매니페스트에 없고 아래 Secret에만 둔다. 명령은 저장소 루트에서 실행한다. [위의 세 기능](#지금-되는-것과-안-되는-것)을 갖춘 용골과 Go 1.27이 필요하다.
 
 1. 커밋한 상태에서 이미지를 만들고, 커밋을 이름표로 붙여 클러스터가 받을 수 있는 저장소에 올린다. 이미 쓴 이름표(`0.1.0` 등)는 덮어쓰지 않는다.
 
@@ -114,11 +120,11 @@ docker push "localhost:30500/mdman:$tag"
 
 | Secret | 키 | 없으면 |
 |---|---|---|
-| `mdman-tongmun` | `url`(클러스터 안은 `wss://tongmun.tongmun.svc:8443/ws`), `instance`(승인된 이름), `ca.crt`(통문 서버의 CA), `tls.crt`, `tls.key`(클라이언트 인증서와 키) | 결과를 알리지 않는다. 다른 일은 그대로 한다 |
+| `mdman-tongmun` | [MsgMan 연결](#msgman에-직접-연결하기). `url`(MsgMan의 주소. 예: `wss://msgman.msgman.svc:8443/ws`), `instance`(승인된 이름), `ca.crt`(MsgMan 서버의 CA), `tls.crt`, `tls.key`(클라이언트 인증서와 키) | 결과를 알리지 않는다. 다른 일은 그대로 한다 |
 | `mdman-git` | `url`(PushMan의 저장소. 예: `ssh://git@pushman.pushman.svc:2222/docs.git`), `ssh-privatekey`(PushMan에 등록한 키), `known_hosts`(PushMan의 호스트 키) | 푸시하지 않고 MDMan의 디스크에만 보관한다. 허용한 문서는 웹에서 읽을 수 있다 |
 | `mdman-drive` | `credentials.json`(볼 폴더만 공유한 서비스 계정의 키), `folder_id` | 드라이브를 확인하지 않는다 |
 
-4. 통문에 알리려면 인스턴스의 승인에 발행 주제 `<인스턴스>.result`, `<인스턴스>.status`와 구독 주제 `<인스턴스>.status.requested`를 넣는다. **승인을 먼저 고치고 새 판을 올린다.** 승인되지 않은 주제가 하나라도 있으면 통문이 등록을 통째로 거절한다. 절차는 통문 README의 "승인과 철회"에 있다.
+4. MsgMan에 알리려면 인스턴스의 승인에 발행 주제 `<인스턴스>.result`, `<인스턴스>.status`와 구독 주제 `<인스턴스>.status.requested`를 넣는다. **승인을 먼저 고치고 새 판을 올린다.** 승인되지 않은 주제가 하나라도 있으면 MsgMan이 등록을 통째로 거절한다. MsgMan은 통문과 같은 승인 목록을 쓴다. 절차는 [통문 README의 "승인과 철회"](https://github.com/tongmun/tongmun#승인과-철회)에 있다.
 
 5. 올린다. 통문만 들이는 정책을 파드보다 먼저 둔다. 첫 시안이 떠 있으면 [아래](#첫-시안에서-올리기)를 먼저 읽는다.
 
@@ -145,6 +151,21 @@ kubectl -n default run mdman-check --rm -it --restart=Never --image=busybox:1.37
 {"name":"mdman","title":"MDMan","group":"MAN","origin":"http://mdman.mdman.svc:8080","emails":["one@example.org"]}
 ```
 
+### MsgMan에 직접 연결하기
+
+Secret `mdman-tongmun`과 `TONGMUN_CLIENT_*`는 공용 통문 클라이언트가 정한 이름을 그대로 쓴 것이다. 값은 모두 MsgMan의 것을 넣는다.
+
+- `url`은 `wss://<이름>:<포트>/ws` 꼴이다. 위의 주소는 예시이고, 다른 환경에서는 그곳의 MsgMan 주소로 바꾼다.
+- 주소의 이름이 MsgMan 서버 인증서의 DNS SAN에 있어야 하고, 그 인증서를 `ca.crt`로 검증할 수 있어야 한다.
+- 클라이언트 인증서는 `clientAuth` 용도이고 URI SAN이 하나여야 하며, 그 값이 승인의 `cert_uri`와 같아야 한다. 통문이 MsgMan에 쓰는 위임 전용 인증서를 넣지 않는다.
+- **평문 `ws`와 통문의 Service 주소(`tongmun.tongmun.svc` 등)로는 접속하지 않는다.** 로그에 까닭을 한 줄 남기고 결과를 버린다. 통문을 가리키는 IP, 노드 포트(30843), 다른 이름은 알아보지 못하므로 넣지 않는다.
+
+통문에 발행하던 판에서 올릴 때는 Secret의 `url`과 `ca.crt`를 MsgMan의 것으로 함께 바꾼 뒤 새 판을 올린다. 클라이언트 인증서는 MsgMan이 믿는 CA가 발급한 것이면 그대로 쓴다. 이미 새 판이 떠 있으면 파드를 다시 띄워야 바뀐 `url`을 읽는다.
+
+```sh
+kubectl -n mdman rollout restart deployment/mdman
+```
+
 ### 첫 시안에서 올리기
 
 자체 HTTPS 문(NodePort 30844)이 있던 첫 시안이 떠 있는 클러스터에만 필요하다. 통문과 PushMan도 새 판으로 올리면 그 둘을 먼저 올린다.
@@ -155,7 +176,7 @@ kubectl -n default run mdman-check --rm -it --restart=Never --image=busybox:1.37
 kubectl -n mdman get pods -l app.kubernetes.io/name=mdman -o jsonpath='{.items[*].status.containerStatuses[0].imageID}{"\n"}'
 ```
 
-2. `mdman-git`을 다시 만든다. 키가 `url`·`username`·`password`에서 `url`·`ssh-privatekey`·`known_hosts`로 바뀌었다. 옛것을 그대로 두면 푸시하지 않고 디스크에만 보관한다. 나머지 Secret은 그대로 쓴다.
+2. `mdman-git`을 다시 만든다. 키가 `url`·`username`·`password`에서 `url`·`ssh-privatekey`·`known_hosts`로 바뀌었다. 옛것을 그대로 두면 푸시하지 않고 디스크에만 보관한다. `mdman-tongmun`은 [값을 MsgMan의 것으로 바꾼다](#msgman에-직접-연결하기). 나머지 Secret은 그대로 쓴다.
 3. 위 순서대로 올린다. 정책을 넣는 순간부터 30844로는 새로 접속하지 못한다. 디스크를 한 파드만 붙잡으므로 옛 파드가 내려간 뒤 새 파드가 뜬다. 옛 색인에서 새 저장소에 없는 문서의 기록은 지워지고, 드라이브의 원본은 다시 변환한다.
 4. **30844가 닫혔는지 본다.** 새 Service는 옛것과 이름이 같아서 지우지 않아도 `apply`가 NodePort를 ClusterIP로 바꾼다. 종류가 `ClusterIP`, 포트가 `8080/TCP` 하나여야 한다. `NodePort`나 `30844`가 보이면 통문에 등록하지 않는다.
 
@@ -200,12 +221,12 @@ kubectl -n mdman delete networkpolicy mdman
 | `MDMAN_INTERVAL` | 드라이브 확인과 밀린 푸시의 간격. 기본 `5m`, 10초 이상 |
 | `MDMAN_GIT_DIR`, `MDMAN_DRIVE_DIR` | Secret `mdman-git`, `mdman-drive`를 붙인 폴더 |
 | `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` | 색인과 상태를 둘 PostgreSQL |
-| `TONGMUN_CLIENT_URL`, `TONGMUN_CLIENT_INSTANCE`, `TONGMUN_CLIENT_CA_FILE`, `TONGMUN_CLIENT_CERT_FILE`, `TONGMUN_CLIENT_KEY_FILE` | 통문 연결. `TONGMUN_CLIENT_URL`이 없으면 접속하지 않는다 |
-| `XDG_CACHE_HOME` | 통문 세션이 잠금 파일을 둘 폴더. 쓸 수 있어야 한다 |
+| `TONGMUN_CLIENT_URL`, `TONGMUN_CLIENT_INSTANCE`, `TONGMUN_CLIENT_CA_FILE`, `TONGMUN_CLIENT_CERT_FILE`, `TONGMUN_CLIENT_KEY_FILE` | [MsgMan 연결](#msgman에-직접-연결하기). `TONGMUN_CLIENT_URL`이 없으면 접속하지 않는다 |
+| `XDG_CACHE_HOME` | 공용 통문 클라이언트가 잠금 파일을 둘 폴더. 쓸 수 있어야 한다 |
 
 ### 운영에서 알아 둘 것
 
-- 통문에는 바뀐 것이 있는 확인이 끝날 때만 잠깐 접속해 건수를 알린다. 닿지 않으면 그 결과는 다시 보내지 않는다. 변환과 보관은 계속한다.
+- MsgMan에는 바뀐 것이 있는 확인이 끝날 때만 잠깐 접속해 건수를 알린다. 상태 요청(`<인스턴스>.status.requested`)에도 그동안에만 답한다. 닿지 않으면 그 결과는 다시 보내지 않는다. 변환과 보관은 계속한다.
 - PushMan에 닿지 않으면 디스크에 보관하고 다음 확인 때 다시 푸시한다.
 - 큰 원본을 변환하면 메모리를 많이 쓴다. 보통의 HTML은 35MB를 넘으면 상한 512Mi에 걸려 파드가 죽을 수 있다. `GOMEMLIMIT`(400MiB)은 쓰레기 수집을 서두르게 할 뿐, 꼭 필요한 메모리까지 줄이지는 못한다.
 - 저장소가 깨져 열리지 않으면 `/data/repo.broken-<숫자>`로 옮기고 origin에서 다시 받으며, 로그에 한 줄 남긴다. 푸시하지 못한 문서가 그 안에만 있을 수 있어 자동으로 지우지 않는다. 거절된 원문이 남아 있을 수 있으므로 확인한 뒤 사람이 지운다.
@@ -219,7 +240,7 @@ kubectl -n mdman delete networkpolicy mdman
 | `yongol/cli/api/opencli.yaml`, `yongol/cli/features.yaml` | 명령(`mdman serve`)과 기능 |
 | `yongol/cli/api/openapi.yaml`, `yongol/cli/services/web/` | 웹 열람의 계약과 업무 |
 | `yongol/cli/services/policy/` | 변환과 보관 정책 |
-| `yongol/cli/custom/pkg/service/` | 보관소를 띄우고 결과를 통문에 알리기 |
+| `yongol/cli/custom/pkg/service/` | 보관소를 띄우고 결과를 MsgMan에 직접 알리기 |
 | `yongol/cli/custom/pkg/web/` | 읽기 화면, 신원 확인, Markdown을 안전한 HTML로 바꾸기 |
 | `yongol/cli/custom/pkg/library/` | 문서 보관과 푸시, 드라이브 변환, 허용한 문서의 읽기와 찾기, 보고 |
 | `yongol/cli/custom/go.mod` | 직접 의존성의 버전 |

@@ -2,7 +2,7 @@
 # 꼭 있어야 하는 것
 #   mdman-db      : pgpass(MDMan 계정의 PostgreSQL 비밀번호 파일), password
 # 없어도 뜨는 것. 없으면 그 일만 하지 않는다
-#   mdman-tongmun : url, instance, ca.crt, tls.crt, tls.key(통문 접속)
+#   mdman-tongmun : url, instance, ca.crt, tls.crt, tls.key(MsgMan에 직접 접속. 이름은 예전 그대로다)
 #   mdman-git     : url, ssh-privatekey, known_hosts(Markdown을 보관할 PushMan의 저장소)
 #   mdman-drive   : credentials.json(서비스 계정 키), folder_id(읽을 폴더)
 apiVersion: apps/v1
@@ -63,7 +63,8 @@ spec:
               value: mdman
             - name: PGPASSFILE
               value: /run/mdman/db/pgpass
-            # Secret mdman-tongmun이 없으면 주소가 비어서 통문에 접속하지 않는다.
+            # 공용 통문 클라이언트의 설정이다. 이름과 달리 통문이 아니라 MsgMan의 주소와 CA를 넣는다.
+            # Secret mdman-tongmun이 없으면 주소가 비어서 MsgMan에 접속하지 않는다.
             - name: TONGMUN_CLIENT_URL
               valueFrom:
                 secretKeyRef:
@@ -82,7 +83,7 @@ spec:
               value: /run/mdman/tongmun/tls.crt
             - name: TONGMUN_CLIENT_KEY_FILE
               value: /run/mdman/tongmun/tls.key
-            # 통문 세션이 잠금 파일을 두는 곳.
+            # 공용 통문 클라이언트가 잠금 파일을 두는 곳.
             - name: XDG_CACHE_HOME
               value: /tmp
           # 통문만 부르는 열람용 포트다. 이름을 https로 짓지 않는다. 첫 시안의 Service(targetPort: https)가 남아 있으면 30844로 이어진다.

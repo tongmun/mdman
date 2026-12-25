@@ -1,11 +1,13 @@
-// Package service는 문서 보관소를 띄우고 원본을 확인한 결과를 통문에 알린다. 요청을 받는 서버는 용골이 생성한 것이다.
+// Package service는 문서 보관소를 띄우고 원본을 확인한 결과를 MsgMan에 알린다. 요청을 받는 서버는 용골이 생성한 것이다.
 package service
 
 import (
 	"context"
 	"errors"
 	"log"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	tm "github.com/tangine/tangine/go/pkg/tangine"
@@ -63,10 +65,33 @@ func Close(tm.Context, tm.Backing) error {
 	return nil
 }
 
-// tell은 확인 결과를 통문에 알린다. 통문 세션은 TONGMUN_CLIENT_URL이 없으면 아무 일도 하지 않는다.
-// 연결이 안 돼도 MDMan의 일은 계속한다.
+// direct는 TONGMUN_CLIENT_URL로 MsgMan에 직접 발행해도 되는지 본다. 평문과 통문의 Service 주소는 접속하기 전에 막는다.
+// 주소의 나머지 꼴과 인증서는 공용 통문 클라이언트가 본다. 오류에는 주소를 넣지 않는다.
+func direct(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "wss" {
+		return errors.New("TONGMUN_CLIENT_URL이 wss 주소가 아니다")
+	}
+	name, rest, _ := strings.Cut(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), ".")
+	if (name == "tongmun" || name == "tongmun-https") &&
+		(rest == "" || rest == "tongmun" || rest == "tongmun.svc" || strings.HasPrefix(rest, "tongmun.svc.")) {
+		return errors.New("TONGMUN_CLIENT_URL이 통문의 주소다. MsgMan의 주소로 바꿔야 한다")
+	}
+	return nil
+}
+
+// tell은 확인 결과를 MsgMan에 직접 알린다. TONGMUN_CLIENT_URL이 없으면 아무 일도 하지 않는다.
+// 주소가 틀렸거나 연결이 안 돼도 MDMan의 일은 계속한다.
 func tell(ctx context.Context, outcome string, counts map[string]int64) {
-	session := tongmun.Start(ctx, "mdman", "sync", func(error) { log.Print("통문에 결과를 알리지 못했다") })
+	raw := os.Getenv("TONGMUN_CLIENT_URL")
+	if raw == "" {
+		return
+	}
+	if err := direct(raw); err != nil {
+		log.Printf("MsgMan에 결과를 알리지 않는다: %v", err)
+		return
+	}
+	session := tongmun.Start(ctx, "mdman", "sync", func(error) { log.Print("MsgMan에 결과를 알리지 못했다") })
 	session.Report(outcome, counts)
 	session.Close()
 }
