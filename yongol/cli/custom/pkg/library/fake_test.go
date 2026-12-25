@@ -29,10 +29,34 @@ type memory struct {
 	mu      sync.Mutex
 	docs    map[string]document
 	sources map[string]sourceState
+	grants  map[[3]string]bool // source, origin, 전자우편
 }
 
 func newMemory() *memory {
-	return &memory{docs: map[string]document{}, sources: map[string]sourceState{}}
+	return &memory{docs: map[string]document{}, sources: map[string]sourceState{}, grants: map[[3]string]bool{}}
+}
+
+func (m *memory) granted(_ context.Context, email string) ([]document, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []document
+	for _, d := range m.docs {
+		if d.State == stateReady && m.grants[[3]string{d.Source, d.Origin, email}] {
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+func (m *memory) grantedPath(ctx context.Context, email, path string) (document, bool, error) {
+	list, err := m.granted(ctx, email)
+	for _, d := range list {
+		if d.Path == path {
+			return d, true, err
+		}
+	}
+	return document{}, false, err
 }
 
 func (m *memory) bySource(_ context.Context, source string) (map[string]document, error) {

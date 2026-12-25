@@ -23,6 +23,13 @@ MDMan의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전문�
 - Tangine — MIT
   https://github.com/tangine/tangine
   github.com/tangine/tangine/go
+- Tangstd — MIT
+  https://github.com/tangine/tangstd
+  github.com/tangine/tangstd/go
+- Gin — MIT
+  https://github.com/gin-gonic/gin
+- goldmark — MIT
+  https://github.com/yuin/goldmark
 - go.yaml.in/yaml/v3 — MIT, Apache-2.0
   https://github.com/yaml/go-yaml
 - golang.org/x/crypto, golang.org/x/crypto/x509roots/fallback — BSD-3-Clause
@@ -35,9 +42,19 @@ MDMan의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전문�
   go-fast-pdf, go-fast-rtf, go-fast-xml — MIT
   (go-fast-html의 유니코드 자료는 Unicode License)
   https://github.com/go-fast-docs
-- Tangstd, Tangweb — MIT
-  https://github.com/tangine/tangstd
+- Tangweb — MIT
   https://github.com/tangine/tangweb
+- kin-openapi — MIT
+  https://github.com/getkin/kin-openapi
+- oapi-codegen/runtime — Apache-2.0
+  https://github.com/oapi-codegen/runtime
+- gin-contrib/sse, mimetype — MIT
+  https://github.com/gin-contrib/sse
+  https://github.com/gabriel-vasile/mimetype
+- jsonschema/v6, go-openapi/jsonpointer, mongo-driver/v2 — Apache-2.0
+  https://github.com/santhosh-tekuri/jsonschema
+  https://github.com/go-openapi/jsonpointer
+  https://github.com/mongodb/mongo-go-driver
 - Cobra — Apache-2.0
   https://github.com/spf13/cobra
 - pflag — BSD-3-Clause

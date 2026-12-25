@@ -5,5 +5,25 @@ features:
     ops:
       - op: Serve
         path: "mdman serve"
-        desc: 구글 드라이브를 주기적으로 확인해 Markdown으로 보관하고 Git 원본에 푸시한다. 결과는 통문에 알린다.
+        desc: 구글 드라이브를 주기적으로 확인해 Markdown으로 보관하고 Git 원본에 푸시한다. 결과는 통문에 알리고, 통문이 넘긴 열람 요청에 답한다.
+        public: true
+  - id: web
+    name: 웹 열람
+    desc: 통문이 확인한 사용자에게 허용된 문서만 보여 준다. 읽기만 한다. 신원은 통문이 요청 헤더에 넣은 전자우편만 쓴다.
+    ops:
+      - op: ReadingPage
+        path: GET /mdman/
+        desc: 읽기 화면의 HTML. 누구에게나 같고 문서의 정보는 없다.
+        public: true
+      - op: ListFolder
+        path: GET /api/mdman/folders
+        desc: 폴더 하나의 바로 아래에서 이 사용자가 읽을 수 있는 것.
+        public: true
+      - op: SearchDocuments
+        path: GET /api/mdman/search
+        desc: 이 사용자가 읽을 수 있는 문서에서 글자를 찾는다.
+        public: true
+      - op: ReadDocument
+        path: GET /api/mdman/document
+        desc: 문서 하나의 확정본을 안전한 HTML로 바꾼 것.
         public: true

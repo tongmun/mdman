@@ -14,7 +14,7 @@ func TestInterval(t *testing.T) {
 	t.Setenv("MDMAN_DATA", t.TempDir())
 	for _, bad := range []string{"빨리", "1s"} {
 		t.Setenv("MDMAN_INTERVAL", bad)
-		if err := Serve(tm.NewContext(), nil); err == nil || !strings.Contains(err.Error(), "MDMAN_INTERVAL") {
+		if err := Open(tm.NewContext(), nil); err == nil || !strings.Contains(err.Error(), "MDMAN_INTERVAL") {
 			t.Errorf("간격 %s: %v", bad, err)
 		}
 	}

@@ -58,6 +58,13 @@ CREATE TABLE IF NOT EXISTS mdman.sources(
   detail text NOT NULL DEFAULT '',
   checked_at timestamptz NOT NULL,
   synced_at timestamptz
+);
+-- 웹에서 읽어도 되는 사람. 줄이 없으면 아무도 읽지 못한다. 색인의 줄은 Git에 맞춰 지웠다 다시 만들 수 있어 외래 키를 걸지 않는다.
+CREATE TABLE IF NOT EXISTS mdman.grants(
+  source text NOT NULL CHECK (source IN ('git','drive')),
+  origin text NOT NULL,
+  email text NOT NULL CHECK (email <> '' AND email = lower(email)),
+  PRIMARY KEY(source, origin, email)
 );`
 
 // document는 색인의 한 줄이다. origin은 낸 문서에서는 경로, 드라이브에서는 파일 ID다.
@@ -84,6 +91,8 @@ type index interface {
 	bySource(ctx context.Context, source string) (map[string]document, error)
 	all(ctx context.Context) ([]document, error)
 	byPath(ctx context.Context, path string) (document, bool, error)
+	granted(ctx context.Context, email string) ([]document, error)
+	grantedPath(ctx context.Context, email, path string) (document, bool, error)
 	put(ctx context.Context, d document) error
 	remove(ctx context.Context, source, origin string) error
 	source(ctx context.Context, source string) (sourceState, error)
@@ -160,6 +169,32 @@ func (s *store) all(ctx context.Context) ([]document, error) {
 // byPath는 그 경로의 Markdown을 가리키는 기록을 찾는다.
 func (s *store) byPath(ctx context.Context, path string) (document, bool, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+documentColumns+` FROM mdman.documents WHERE path=$1`, path)
+	if err != nil {
+		return document{}, false, err
+	}
+	list, err := scanDocuments(rows)
+	if err != nil || len(list) == 0 {
+		return document{}, false, err
+	}
+	return list[0], true, nil
+}
+
+// grantedWhere는 읽을 수 있는 문서 가운데 $1에게 허용된 것만 고른다.
+const grantedWhere = ` FROM mdman.documents d WHERE state='ready' AND EXISTS (
+ SELECT 1 FROM mdman.grants g WHERE g.source=d.source AND g.origin=d.origin AND g.email=$1)`
+
+// granted는 그 사람이 읽을 수 있는 문서를 경로 순으로 돌려준다.
+func (s *store) granted(ctx context.Context, email string) ([]document, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+documentColumns+grantedWhere+` ORDER BY path COLLATE "C"`, email)
+	if err != nil {
+		return nil, err
+	}
+	return scanDocuments(rows)
+}
+
+// grantedPath는 그 경로의 문서를 그 사람이 읽을 수 있을 때만 찾는다.
+func (s *store) grantedPath(ctx context.Context, email, path string) (document, bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+documentColumns+grantedWhere+` AND path=$2`, email, path)
 	if err != nil {
 		return document{}, false, err
 	}

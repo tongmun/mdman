@@ -7,7 +7,17 @@ metadata:
 roles: []
 backend:
   module: "mdman"
-  controller: opencli
+  controller: [opencli, openapi]
   tangdown: ko
+  # 자체 인증을 두지 않는다. 통문이 확인해 넣은 X-Tongmun-Email만 쓰고, 통문 파드만 닿게 막는다(k8s/networkpolicy.yaml).
+  auth:
+    type: tongmun
+  http:
+    port: 8080
+    # 받는 것은 GET뿐이다.
+    body_limit: 1KiB
+    header_limit: 64KiB
+  observability:
+    metrics: {enabled: false}
 frontend:
   enabled: false

@@ -3,11 +3,13 @@ info: {title: "mdman", version: "0.1.0", binary: "mdman", summary: "문서를 Ma
 commands:
   "mdman serve":
     kind: action
-    summary: 원본을 Markdown으로 모아 보관하고 Git 원본에 푸시한다.
+    summary: 원본을 Markdown으로 모아 보관하고 Git 원본에 푸시하며, 통문이 넘긴 열람 요청에 답한다.
     description: |
-      문을 열지 않는다. MDMAN_INTERVAL마다 MDMAN_DRIVE_DIR의 credentials.json과 folder_id로 구글 드라이브 폴더를 확인해 글자를 뽑을 수 있는 원본을 Markdown으로 변환한다.
+      MDMAN_INTERVAL마다 MDMAN_DRIVE_DIR의 credentials.json과 folder_id로 구글 드라이브 폴더를 확인해 글자를 뽑을 수 있는 원본을 Markdown으로 변환한다.
       Markdown은 MDMAN_DATA 아래의 Git 저장소에 보관하고 MDMAN_GIT_DIR의 url, ssh-privatekey, known_hosts로 Git 원본에 푸시한다.
       색인과 상태는 PG 환경변수로 지정한 PostgreSQL에 둔다.
       자격 파일이 없으면 그 일만 하지 않는다. OCR이 필요한 원본은 변환하지 않고 "OCR 대기"로 적는다.
       TONGMUN_CLIENT_URL 등 통문 세션 환경변수를 지정하면 바뀐 것이 있는 확인이 끝날 때마다 결과를 묶어 통문에 발행한다.
+      8080 포트에서 통문이 넘긴 읽기 화면, 폴더, 검색, 본문 요청에 HTTP로 답한다. 읽기만 한다.
+      X-Tongmun-Email 헤더를 그대로 믿으므로 통문만 닿는 곳에서 띄운다. 문서는 mdman.grants 표에서 그 전자우편에 허용한 것만 보인다.
     x-tangdown: Serve

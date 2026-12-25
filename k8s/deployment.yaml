@@ -25,7 +25,8 @@ spec:
         app.kubernetes.io/name: mdman
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
+      # 서버가 받던 요청을 10초까지 마치고, 이어서 하던 확인을 멈추고 색인을 맞춘다(30초까지).
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -84,7 +85,18 @@ spec:
             # 통문 세션이 잠금 파일을 두는 곳.
             - name: XDG_CACHE_HOME
               value: /tmp
-          # 문을 열지 않으므로 두드려 볼 포트가 없다. 프로세스가 끝나면 Kubernetes가 다시 띄운다.
+          # 통문만 부르는 열람용 포트다. 이름을 https로 짓지 않는다. 첫 시안의 Service(targetPort: https)가 남아 있으면 30844로 이어진다.
+          ports:
+            - name: http
+              containerPort: 8080
+          # 보관소를 열고 색인을 맞춘 뒤에 서버가 뜬다. 디스크를 잃은 뒤에는 오래 걸릴 수 있어, 늦는다고 죽이는 탐침은 두지 않는다.
+          # 프로세스가 끝나면 Kubernetes가 다시 띄운다.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
           resources:
             requests:
               cpu: 20m
