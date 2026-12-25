@@ -1,5 +1,7 @@
 # MDMan
 
+![버전 v0.1.0](https://img.shields.io/badge/version-v0.1.0-444444) [![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
+
 MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버토문이다. 구글 드라이브의 원본을 변환한 것과 에이전트나 사람이 쓴 것을 함께 보관하는 것이 목표다. 문서의 주인은 MDMan이고, 판은 Git 저장소에 쌓아 [PushMan](https://github.com/tongmun/pushman)에 푸시한다.
 
 ```
