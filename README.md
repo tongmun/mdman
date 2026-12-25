@@ -172,7 +172,9 @@ kubectl -n mdman rollout restart deployment/mdman
 
 [원본 확인](yongol/cli/custom/pkg/library/library.go)에서 변환·대기·실패·삭제 등 집계에 변화가 있을 때 [발행 코드](yongol/cli/custom/pkg/service/serve.go)가 세션을 한 번 열어 결과를 알리고 곧바로 닫는다. 종료할 때 마지막 전송을 최대 3초 기다린다. **자동 재연결과 미전송 결과 재발행은 없다.** 다음 변경이 생기면 새 결과로 다시 연결한다. 연결 실패가 문서 변환과 보관을 멈추지는 않는다.
 
-상태 요청은 세션이 살아 있는 동안에만 처리할 수 있다. [고정된 클라이언트](yongol/cli/custom/go.mod)의 상태 응답은 요청 ID를 본문에 담아 `<인스턴스>.status`로 발행한다. `reply_to`가 없어 해당 주제의 다른 승인된 구독자도 받을 수 있다. 이 점을 고려해 상태 구독 권한을 정한다.
+필수 구독은 `<인스턴스>.status.requested` 하나다. 승인된 상태 요청을 추가로 거르지 않으므로 등록할 때 선택 항목인 `subscription_rules`를 생략한다. 기존 등록에 조건이 남아 있으면 MsgMan은 생략한 재등록을 거절한다. 이 클라이언트는 기존 조건을 지우지 않는다.
+
+상태 요청은 세션이 살아 있는 동안에만 처리할 수 있다. [공용 클라이언트 v0.2.0](yongol/cli/custom/go.mod)의 상태 응답은 요청 ID를 본문에 담고 `reply_to`에 요청의 `publisher`와 `id`를 붙여 `<인스턴스>.status`로 발행한다. 원요청자도 해당 주제의 승인된 구독자여야 답을 받는다. MsgMan이 회신을 거절해도 다른 구독자에게 전역 보고로 다시 보내지 않는다.
 
 MsgMan은 승인 범위 안에서 일부 주제만 등록할 수 있다. [TRMan의 연결 확인](https://github.com/tongmun/msgman#trman-승인과-연결-확인)은 해당 승인 세대의 직접 연결과 발행·구독 주제 전체의 일치를 요구한다. TRMan에서 이름이 `mdman`이면 신원은 `spiffe://tongmun.com/ns/mdman/sa/mdman`이다. 관리 대상 목록은 권한 상한만 정하고, 실제 부여는 관리자 승인을 거친다. TRMan은 기존 수동 등록을 자동 인수하지 않는다. MDMan의 짧은 세션으로는 상시 연결을 유지하지 못하므로 웹이 정상이어도 TRMan의 준비 상태가 계속 참이 되지는 않는다.
 

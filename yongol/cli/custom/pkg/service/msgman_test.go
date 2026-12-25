@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tongmun/tongmun/go/pkg/tongmun"
 )
 
 // 승인된 것으로 치는 합성 신원이다.
@@ -110,10 +112,20 @@ func (a *authority) client(uri string, notAfter time.Time) pair {
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 }
 
-// msgman은 MsgMan의 접속 조건과 등록·발행 응답만 흉내 낸 합성 서버다. 받은 메시지를 적어 둔다.
+// msgman은 MsgMan의 접속 조건과 등록·발행·확인 응답만 흉내 낸 합성 서버다. 받은 메시지를 적어 둔다.
 type msgman struct {
-	mu     sync.Mutex
-	frames []map[string]any
+	mu       sync.Mutex
+	frames   []map[string]any
+	delivery map[string]any // 있으면 등록에 응답한 뒤 배달한다
+	acked    chan struct{}  // 있으면 확인에 응답한 뒤 알린다
+}
+
+// deliver는 등록한 클라이언트에게 배달할 메시지를 정하고, 확인에 응답하면 알리는 채널을 돌려준다.
+func (m *msgman) deliver(f map[string]any) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.delivery, m.acked = f, make(chan struct{}, 1)
+	return m.acked
 }
 
 func (m *msgman) received() []map[string]any {
@@ -146,6 +158,7 @@ func (m *msgman) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		m.mu.Lock()
 		m.frames = append(m.frames, f)
+		delivery, acked := m.delivery, m.acked
 		m.mu.Unlock()
 		reply := map[string]any{"version": 1, "instance": f["instance"]}
 		switch f["type"] {
@@ -153,11 +166,25 @@ func (m *msgman) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply["type"] = "registered"
 		case "publish":
 			reply["type"], reply["instance"], reply["publisher"], reply["id"] = "accepted", testInstance, f["publisher"], f["id"]
+		case "ack":
+			reply = map[string]any{"type": "acked", "version": 1, "publisher": f["publisher"], "id": f["id"]}
 		default:
 			return
 		}
-		if data, err = json.Marshal(reply); err != nil || ws.Write(context.Background(), websocket.MessageText, data) != nil {
-			return
+		replies := []map[string]any{reply}
+		if f["type"] == "register" && delivery != nil {
+			replies = append(replies, delivery)
+		}
+		for _, reply := range replies {
+			if data, err = json.Marshal(reply); err != nil || ws.Write(context.Background(), websocket.MessageText, data) != nil {
+				return
+			}
+		}
+		if f["type"] == "ack" {
+			select {
+			case acked <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
@@ -219,6 +246,19 @@ func report(t *testing.T) string {
 	return out.String()
 }
 
+// checkRegister는 필수 상태 구독에 선택 필드 subscription_rules를 생략하는지 본다.
+func checkRegister(t *testing.T, got map[string]any) {
+	t.Helper()
+	if rules, ok := got["subscription_rules"]; ok {
+		t.Errorf("등록에 subscription_rules가 있다: %v", rules)
+	}
+	if want := (map[string]any{"type": "register", "version": 1.0, "instance": testInstance,
+		"publish":   []any{testInstance + ".result", testInstance + ".status"},
+		"subscribe": []any{testInstance + ".status.requested"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("등록: %v", got)
+	}
+}
+
 // 공용 통문 클라이언트가 자기 인증서로 MsgMan에 직접 붙어 등록하고 발행해야 한다.
 func TestPublishDirectlyToMsgman(t *testing.T) {
 	ca := newAuthority(t)
@@ -231,12 +271,8 @@ func TestPublishDirectlyToMsgman(t *testing.T) {
 	if len(frames) != 2 {
 		t.Fatalf("받은 메시지: %v", frames)
 	}
-	if want := (map[string]any{"type": "register", "version": 1.0, "instance": testInstance,
-		"publish":   []any{testInstance + ".result", testInstance + ".status"},
-		"subscribe": []any{testInstance + ".status.requested"}}); !reflect.DeepEqual(frames[0], want) {
-		t.Errorf("등록: %v", frames[0])
-	}
-	got := frames[1]
+	checkRegister(t, frames[0])
+	got := maps.Clone(frames[1])
 	if id, _ := got["id"].(string); id == "" {
 		t.Error("발행에 id가 없다")
 	}
@@ -252,6 +288,61 @@ func TestPublishDirectlyToMsgman(t *testing.T) {
 		"payload": map[string]any{"app": "mdman", "operation": "sync", "outcome": "success",
 			"counts": map[string]any{"converted": 3.0}}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("발행: %v", got)
+	}
+}
+
+// 지정된 상태 요청의 답은 원요청자를 가리켜야 한다. tell은 보고하고 바로 닫아 배달과 겨루므로,
+// 같은 공용 세션을 직접 열고 확인까지 끝난 뒤에 닫는다.
+func TestStatusReplyKeepsRequester(t *testing.T) {
+	ca := newAuthority(t)
+	m, address := startMsgman(t, ca.server("localhost"), ca)
+	configure(t, address, ca.pem(), ca.client(testURI, time.Now().Add(time.Hour)))
+	const requester, request = "synthetic-requester", "status-1"
+	acked := m.deliver(map[string]any{"type": "delivery", "version": 1, "publisher": requester, "id": request,
+		"topic": testInstance + ".status.requested", "occurred_at": time.Now().UTC().Format(time.RFC3339),
+		"subject": "status", "payload": map[string]any{}, "kind": "command", "recipient": testInstance})
+	warned := make(chan error, 8)
+	session := tongmun.Start(context.Background(), "mdman", "sync", func(err error) {
+		select {
+		case warned <- err:
+		default:
+		}
+	})
+	defer session.Close()
+	select {
+	case <-acked:
+	case err := <-warned:
+		t.Fatalf("세션 경고: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("상태 요청이 확인되지 않았다. 받은 메시지: %v", m.received())
+	}
+	session.Close()
+	select {
+	case err := <-warned:
+		t.Errorf("세션 경고: %v", err)
+	default:
+	}
+	frames := m.received()
+	if len(frames) != 3 {
+		t.Fatalf("받은 메시지: %v", frames)
+	}
+	checkRegister(t, frames[0])
+	got := maps.Clone(frames[1])
+	if id, _ := got["id"].(string); id == "" || id == request {
+		t.Errorf("답의 id: %q", id)
+	}
+	delete(got, "id")
+	delete(got, "occurred_at")
+	// 아직 보고한 결과가 없는 세션이라 outcome은 unknown이다.
+	if want := (map[string]any{"type": "publish", "version": 1.0, "publisher": testInstance,
+		"topic": testInstance + ".status", "subject": "sync",
+		"reply_to": map[string]any{"publisher": requester, "id": request},
+		"payload": map[string]any{"app": "mdman", "operation": "sync", "outcome": "unknown",
+			"counts": map[string]any{}, "request_id": request}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("상태 답: %v", got)
+	}
+	if want := (map[string]any{"type": "ack", "version": 1.0, "publisher": requester, "id": request}); !reflect.DeepEqual(frames[2], want) {
+		t.Errorf("확인: %v", frames[2])
 	}
 }
 
