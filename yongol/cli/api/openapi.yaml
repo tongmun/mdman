@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: MDMan
-  version: "0.1.0"
+  version: "0.0.1"
   description: |
     통문만 부르는 내부 서버다. 통문은 사용자를 인증하고 MDMan을 쓸 수 있는지 확인한 뒤 요청마다 X-Tongmun-Email을 하나 넣는다.
     문서마다 mdman.grants에 그 전자우편이 있어야 보인다. 없으면 없는 문서와 똑같이 답한다.

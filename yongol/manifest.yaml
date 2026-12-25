@@ -2,7 +2,7 @@ apiVersion: yongol/v1
 kind: Project
 metadata:
   name: "mdman"
-  version: "0.1.0"
+  version: "0.0.1"
   description: 문서를 Markdown으로 한곳에 모으고 찾게 해 준다.
 roles: []
 backend:

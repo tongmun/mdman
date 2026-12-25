@@ -1,6 +1,6 @@
 # MDMan
 
-![버전 v0.1.0](https://img.shields.io/badge/version-v0.1.0-444444) [![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
+![버전 v0.0.1](https://img.shields.io/badge/version-v0.0.1-444444) [![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
 
 MDMan은 문서를 Markdown으로 한곳에 모으고 찾게 해 주는 쿠버토문이다. 구글 드라이브의 원본을 변환한 것과 에이전트나 사람이 쓴 것을 함께 보관하는 것이 목표다. 문서의 주인은 MDMan이고, 판은 Git 저장소에 쌓아 [PushMan](https://github.com/tongmun/pushman)에 푸시한다.
 
@@ -107,7 +107,7 @@ SELECT g.* FROM mdman.grants g WHERE NOT EXISTS (
 
 매니페스트(`k8s/`)는 표준 자원만 쓴다. 비밀 값은 매니페스트에 없고 아래 Secret에만 둔다. 명령은 저장소 루트에서 실행한다. [위의 세 기능](#지금-되는-것과-안-되는-것)을 갖춘 용골과 Go 1.27이 필요하다.
 
-1. 커밋한 상태에서 이미지를 만들고, 커밋을 이름표로 붙여 클러스터가 받을 수 있는 저장소에 올린다. 이미 쓴 이름표(`0.1.0` 등)는 덮어쓰지 않는다.
+1. 커밋한 상태에서 이미지를 만들고, 커밋을 이름표로 붙여 클러스터가 받을 수 있는 저장소에 올린다. 이미 쓴 이름표(`0.0.1` 등)는 덮어쓰지 않는다.
 
 ```sh
 yongl gen yongol artifacts
@@ -117,7 +117,7 @@ docker build -t "localhost:30500/mdman:$tag" .
 docker push "localhost:30500/mdman:$tag"
 ```
 
-`docker push`의 마지막 줄에 나온 `digest: sha256:…`를 `k8s/kustomization.yaml`의 `images`에 적는다. `newTag` 줄을 `digest: sha256:<64자>`로 바꾼다. 다른 저장소를 쓰면 `newName`도 바꾼다. **바꾸지 않으면 새로 만든 이미지가 뜨지 않는다.** 이름표가 같으면 `apply`가 파드를 바꾸지 않고, 파드가 다시 떠도 노드에 남은 옛 `0.1.0`을 쓴다. 까닭은 [통문 README의 "이미지 만들기와 고정"](https://github.com/tongmun/tongmun#이미지-만들기와-고정)에 있다.
+`docker push`의 마지막 줄에 나온 `digest: sha256:…`를 `k8s/kustomization.yaml`의 `images`에 적는다. `newTag` 줄을 `digest: sha256:<64자>`로 바꾼다. 다른 저장소를 쓰면 `newName`도 바꾼다. **바꾸지 않으면 새로 만든 이미지가 뜨지 않는다.** 이름표가 같으면 `apply`가 파드를 바꾸지 않고, 파드가 다시 떠도 노드에 남은 옛 `0.0.1`을 쓴다. 까닭은 [통문 README의 "이미지 만들기와 고정"](https://github.com/tongmun/tongmun#이미지-만들기와-고정)에 있다.
 
 2. `kubectl apply -f k8s/namespace.yaml`을 실행하고, [통문 저장소의 공용 PostgreSQL 안내](https://github.com/tongmun/tongmun/blob/main/k8s/postgres/README.md)를 `NAME=mdman`으로 따라 데이터베이스, 계정, Secret `mdman-db`를 만든다.
 3. 나머지 Secret을 만든다.
