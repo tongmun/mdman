@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	tm "github.com/tangine/tangine/go/pkg/tangine"
 	service "github.com/tangine/tangstd/go/pkg/errors"
+	"github.com/tongmun/tongmun/go/pkg/ui"
 
 	"mdman/pkg/library"
 )
@@ -24,11 +25,15 @@ import (
 const emailHeader = "X-Tongmun-Email"
 
 //go:embed page.html
-var page string
+var pageTemplate string
 
-// 화면의 스크립트와 꾸밈은 page.html의 것만 돈다. 문서에 무엇이 들었어도 실행되지 않고, 바깥의 그림이나 글꼴도 받지 않는다.
+// page는 통문 공통 꾸밈과 로고를 채운 화면이다. 보안 정책의 지문도 채운 뒤의 것으로 셈한다.
+var page = ui.Render(pageTemplate)
+
+// 화면의 스크립트와 꾸밈은 page의 것만 돈다. 문서에 무엇이 들었어도 실행되지 않고, 바깥의 그림이나 글꼴도 받지 않는다.
+// 그림은 화면에 박아 넣은 로고와 파비콘(data:)만 받는다.
 var policy = "default-src 'none'; script-src " + source("script") + "; style-src " + source("style") +
-	"; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func source(tag string) string {
 	_, rest, _ := strings.Cut(page, "<"+tag+">")

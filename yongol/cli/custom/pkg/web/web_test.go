@@ -71,7 +71,18 @@ func TestPage(t *testing.T) {
 			t.Errorf("화면에 %q가 있다", bad)
 		}
 	}
-	if strings.Contains(policy, "unsafe") || !strings.Contains(policy, "default-src 'none'") {
+	if !strings.Contains(page, `class="brand"`) || !strings.Contains(page, "--ink:") {
+		t.Fatal("통문 홈 또는 공통 스타일 누락")
+	}
+	for _, left := range []string{"{{TONGMUN_", "/*TONGMUN_UI*/"} {
+		if strings.Contains(page, left) {
+			t.Errorf("화면에 채우지 않은 %q가 있다", left)
+		}
+	}
+	if !strings.Contains(page, `<link rel="icon" type="image/png" sizes="1254x1254" href="data:image/png;base64,`) {
+		t.Error("화면에 파비콘이 없다")
+	}
+	if strings.Contains(policy, "unsafe") || !strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "; img-src data:;") {
 		t.Error(policy)
 	}
 }

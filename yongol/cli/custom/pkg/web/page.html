@@ -5,56 +5,49 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>MDMan</title>
-<style>
-:root {
-  --ink: #192e48; --paper: #fff; --mist: #f1f5fa; --pick: #245cb4; --quiet: #51677f; --line: #d5dfeb;
-  --serif: "Nanum Myeongjo", "Noto Serif KR", "Noto Serif CJK KR", "AppleMyungjo", "Batang", serif;
-  --sans: "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
-}
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; }
-body { display: grid; grid-template: auto minmax(0, 1fr) / 20rem minmax(0, 1fr); color: var(--ink); background: var(--paper); font: 1rem/1.75 var(--sans); word-break: keep-all; overflow-wrap: anywhere; }
-button, input { font: inherit; color: inherit; }
-button { cursor: pointer; }
-a { color: var(--pick); text-underline-offset: .2em; }
-:focus-visible { outline: 3px solid var(--pick); outline-offset: 2px; }
-.skip { position: absolute; left: .5rem; top: -4rem; z-index: 2; padding: .5rem 1rem; background: var(--paper); }
+<link rel="icon" type="image/png" sizes="1254x1254" href="data:image/png;base64,{{TONGMUN_FAVICON}}">
+<style>/*TONGMUN_UI*/
+:root { --mist: #f7f7f7; --quiet: var(--body); }
+html, body { height: 100%; }
+.shell { display: grid; grid-template: auto minmax(0, 1fr) / 18rem minmax(0, 1fr); height: 100%; padding-bottom: 0; }
+.skip { position: absolute; left: .5rem; top: -4rem; z-index: 2; padding: .5rem 1rem; border: 1px solid var(--ink); background: #fff; }
 .skip:focus { top: .5rem; }
 
-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 1.5rem; padding: .75rem 1.5rem; color: var(--paper); background: var(--ink); }
-header :focus-visible { outline-color: var(--paper); }
-.brand { flex: none; width: 17rem; font: 700 1.25rem/1.4 var(--serif); }
-form { flex: 1; display: flex; max-width: 36rem; }
-form input { flex: 1; min-width: 0; height: 2.75rem; padding: 0 .9rem; border: 0; border-radius: 3px 0 0 3px; color: var(--ink); background: var(--paper); }
+.top { grid-column: 1 / -1; border-bottom: 2px solid var(--ink); }
+.top small { flex: none; }
+form { flex: 1; display: flex; gap: 8px; max-width: 30rem; margin-left: auto; }
+form input { flex: 1; min-width: 0; height: 48px; padding: 0 .9rem; border: 1px solid var(--ink); border-radius: 5px; color: var(--ink); background: #fff; font: inherit; }
 form input::placeholder { color: var(--quiet); opacity: 1; }
-form button { flex: none; min-width: 4rem; border: 0; border-left: 1px solid var(--line); border-radius: 0 3px 3px 0; color: var(--ink); background: var(--mist); }
 
-nav { overflow: auto; padding: 1rem 0 3rem; background: var(--mist); border-right: 1px solid var(--line); }
-nav h2 { margin: 0; padding: 0 1.25rem .5rem; font: 700 1rem/1.6 var(--serif); }
-nav ul { margin: 0; padding: 0; list-style: none; }
+nav { overflow: auto; padding: 1.5rem 0 3rem; border-right: 1px solid var(--line); }
+nav h2 { padding: 0 .75rem .5rem; font-size: 1rem; line-height: 1.6; }
 nav ul ul { margin-left: 1.1rem; border-left: 1px solid var(--line); }
-nav button, nav a { display: block; width: 100%; min-height: 2.75rem; padding: .5rem 1.25rem; border: 0; color: var(--ink); background: none; text-align: left; text-decoration: none; line-height: 1.6; }
-nav button::before { content: ""; display: inline-block; width: .45rem; height: .45rem; margin: 0 .7rem .12rem .1rem; border: solid var(--quiet); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
-nav button[aria-expanded=true]::before { transform: translateY(-.1rem) rotate(45deg); }
-nav button { font-weight: 600; }
-nav button:hover, nav a:hover { background: #e4ecf6; }
+#tree button, nav a { display: block; width: 100%; min-height: 2.75rem; padding: .5rem .75rem; border: 0; color: var(--ink); background: none; text-align: left; line-height: 1.6; }
+#tree button::before { content: ""; display: inline-block; width: .45rem; height: .45rem; margin: 0 .7rem .12rem .1rem; border: solid var(--ink); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+#tree button[aria-expanded=true]::before { transform: translateY(-.1rem) rotate(45deg); }
+#tree button { font-weight: 600; }
+#tree button:hover, nav a:hover { background: var(--mist); }
+#hits li { border-bottom: 1px solid var(--line); }
+#clear { margin: 1rem .75rem; }
 nav :focus-visible { outline-offset: -3px; }
 /* 지금 읽는 문서에 끼운 책갈피. */
-nav a[aria-current] { position: relative; padding-right: 2.75rem; color: var(--pick); background: var(--paper); font-weight: 700; }
-nav a[aria-current]::after { content: ""; position: absolute; top: 0; right: 1.1rem; width: .85rem; height: 1.7rem; background: var(--pick); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%); }
+nav a[aria-current] { position: relative; padding-right: 2.75rem; font-weight: 700; }
+nav a[aria-current]::after { content: ""; position: absolute; top: 0; right: 1.1rem; width: .85rem; height: 1.7rem; background: var(--ink); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%); }
 nav small { display: block; color: var(--quiet); font-size: .875rem; font-weight: 400; }
-nav p { margin: 0; padding: .5rem 1.25rem; color: var(--quiet); }
+nav p { padding: .5rem .75rem; color: var(--quiet); }
 
-main { overflow: auto; padding: 2.5rem 2rem 6rem; }
-main > * { max-width: 40rem; margin-inline: auto; }
+main { overflow: auto; padding: 2rem 0 6rem 2.5rem; line-height: 1.75; }
+main > * { max-width: 42rem; }
 .back { display: none; }
-.where { margin-block: 0 .25rem; color: var(--quiet); font-size: .9rem; }
-#title { margin-block: 0 .5rem; font: 700 2rem/1.45 var(--serif); }
+.where { margin-bottom: .25rem; color: var(--quiet); font-size: .9rem; }
+#title { margin-bottom: .5rem; font-size: 28px; line-height: 1.35; letter-spacing: -.04em; }
 #title:focus { outline: none; }
-.when { margin-block: 0 2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: .9rem; }
-.note { padding: .75rem 1rem; background: var(--mist); }
-article h1, article h2, article h3, article h4, article h5, article h6 { margin: 2.2em 0 .6em; font-family: var(--serif); line-height: 1.5; }
+.when { margin-bottom: 2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: .9rem; }
+.note { margin-block: 1rem; padding: .75rem 1rem; border: 1px solid var(--ink); }
+article a { text-decoration: underline; text-underline-offset: .2em; }
+article ul, article ol { padding-left: 1.6em; }
+article ul { list-style: disc; }
+article h1, article h2, article h3, article h4, article h5, article h6 { margin: 2.2em 0 .6em; line-height: 1.5; }
 article h1 { font-size: 1.7rem; } article h2 { font-size: 1.4rem; } article h3 { font-size: 1.2rem; }
 article h4, article h5, article h6 { font-size: 1rem; }
 article > :first-child { margin-top: 0; }
@@ -72,31 +65,34 @@ article hr { margin: 2.5em 0; border: 0; border-top: 1px solid var(--line); }
 .picture { color: var(--quiet); }
 
 @media (max-width: 48rem) {
-  body { display: block; height: auto; }
-  header { flex-wrap: wrap; gap: .5rem; padding: .75rem 1rem; }
-  .brand { width: 100%; }
-  nav { overflow: visible; min-height: 70vh; border: 0; }
-  main { overflow: visible; padding: 1rem 1rem 4rem; }
+  html, body { height: auto; }
+  .shell { display: block; height: auto; }
+  .top { flex-wrap: wrap; }
+  form { flex-basis: 100%; max-width: none; }
+  nav { overflow: visible; min-height: 70vh; padding-top: 1rem; border: 0; }
+  main { overflow: visible; padding: 1rem 0 4rem; }
   body[data-view=shelf] main, body[data-view=read] nav { display: none; }
-  .back { display: inline-block; min-height: 2.75rem; margin: 0 0 1rem; padding: .3rem 1rem; border: 1px solid var(--pick); border-radius: 3px; color: var(--pick); background: var(--paper); }
-  #title { font-size: 1.6rem; }
+  .back { display: inline-flex; margin-bottom: 1rem; }
+  #title { font-size: 24px; }
 }
 </style>
 </head>
 <body data-view="shelf">
 <a class="skip" href="#title" id="skip">본문으로 건너뛰기</a>
-<header>
-  <div class="brand">MDMan</div>
+<div class="shell">
+<header class="top">
+  {{TONGMUN_HOME}}
+  <small class="tm-muted">MDMan · 읽기 전용</small>
   <form id="find" role="search">
     <input id="words" type="search" maxlength="200" aria-label="문서에서 찾을 말" placeholder="이름과 본문에서 찾기" autocomplete="off">
-    <button>찾기</button>
+    <button class="button primary">찾기</button>
   </form>
 </header>
 <nav aria-label="문서">
   <div id="found" hidden>
     <h2 id="count" tabindex="-1"></h2>
     <ul id="hits"></ul>
-    <button id="clear" type="button">폴더로 돌아가기</button>
+    <button class="button" id="clear" type="button">폴더로 돌아가기</button>
   </div>
   <div id="shelf">
     <h2>서가</h2>
@@ -104,13 +100,14 @@ article hr { margin: 2.5em 0; border: 0; border-top: 1px solid var(--line); }
   </div>
 </nav>
 <main>
-  <button class="back" id="back" type="button">목록으로</button>
+  <button class="button back" id="back" type="button">목록으로</button>
   <p class="where" id="where"></p>
   <h1 id="title" tabindex="-1">읽을 문서를 고르세요</h1>
   <p class="when" id="when" hidden></p>
   <p class="note" id="note" role="status" hidden></p>
   <article id="text"></article>
 </main>
+</div>
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
