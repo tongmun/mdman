@@ -263,4 +263,4 @@ kubectl -n mdman delete networkpolicy mdman
 
 ## 라이선스
 
-MDMan의 명세와 구현은 [MIT 라이선스](LICENSE)를 따른다. 의존성의 라이선스와 원문 위치는 [NOTICE](NOTICE)에 정리했다.
+MDMan의 명세와 구현은 [MITNC-1.1 라이선스](LICENSE)를 따른다. 의존성의 라이선스와 원문 위치는 [NOTICE](NOTICE)에 정리했다.
